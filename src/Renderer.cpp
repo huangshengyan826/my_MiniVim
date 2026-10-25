@@ -11,9 +11,8 @@ void AppendClearedLine(std::string& frame, std::string_view contents, std::size_
     //追加不超过width列的显示内容,再用ESC[K清除这一行余下的旧内容
     //需要换行时同时输出回车和换行,因为raw模式关闭了终端的自动输出转换
     //你在生成帧的时候生成每一行都应该调用这个函数
-    frame += "\x1b[2K";
-    frame += "\r";
     frame.append(contents.substr(0, width));
+    frame += "\x1b[K";
     if (newline) {
         frame += "\r\n";
     }
@@ -42,32 +41,49 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
 
     for (std::size_t screen_row = 0; screen_row < viewport.rows_; ++screen_row) {
         std::size_t buffer_row = screen_row + viewport.top_;
-
-        bool need_newline = (screen_row + 1 < viewport.rows_);
-
-        if (buffer_row>=buffer.GetLineCount()){
-            AppendClearedLine(frame,"~",width,need_newline);
+        std::string visible_part;
+        
+        visible_part.reserve(width);
+        
+        if(buffer_row < buffer.GetLineCount()){
+            const std::string& line = buffer.GetLineAt(buffer_row);
+            std::size_t cur_column = 0;
+            
+            for(char ch : line){
+                std::size_t next_column = NextScreenColumn(cur_column, ch);
+                std::size_t l = std::max(cur_column, viewport.left_);
+                std::size_t h = std::min(next_column, viewport.left_ + width);
+                
+                if(l < h){
+                    if(ch=='\t'){
+                        visible_part.append(h - l, ' ');
+                    }
+                    else{
+                        visible_part.push_back(ch);
+                    }
+                }
+                cur_column = next_column;
+                if(cur_column >= viewport.left_ + width){
+                    break;
+                }
+            }
         }
         else{
-            std::string expanded = ExpandForDisplay(buffer.GetLineAt(buffer_row));
-
-            std::string visible_part="";
-            if (expanded.length() > viewport.left_){
-                visible_part = expanded.substr(viewport.left_);
-            }
-
-            AppendClearedLine(frame,visible_part,width,need_newline);
+            visible_part = "~";
         }
+
+            AppendClearedLine(frame,visible_part,width,true);
+        
     }
 
     std::string bottom;
-    if (state.mode_ == Mode::CommandLine) {
+    if(state.mode_ == Mode::CommandLine){
         bottom = ":" + state.command_;
     }
-    else if (!state.message_.empty()) {
+    else if (!state.message_.empty()){
         bottom = state.message_;
     }
-    else if (state.mode_ == Mode::Insert) {
+    else if (state.mode_ == Mode::Insert){
         bottom = "-- INSERT --";
     }
     AppendClearedLine(frame, bottom, width, false);
@@ -78,26 +94,21 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
     std::size_t cursor_column{0};
 
     if (state.mode_==Mode::CommandLine){
-        cursor_row = viewport.rows_ + 1;
+        cursor_row = viewport.rows_;
         cursor_column = state.command_.length() + 1;
     }
     else{
         Position cursor = window.GetCursor();
-        cursor_row = cursor.row_ - viewport.top_ + 1;
+        cursor_row = (cursor.row_ >= viewport.top_) ? cursor.row_ -viewport.top_ : 0;
         
-
-        std::size_t safe_row = 0;
-        if (buffer.GetLineCount() > 0) {
-            safe_row = std::min(cursor.row_, buffer.GetLineCount() - 1);
+        if(cursor.row_ < buffer.GetLineCount()){
+            const std::string &line = buffer.GetLineAt(cursor.row_);
+            std::size_t display_column = BufferColumnToRenderColumn(line, cursor.column_);
+            cursor_column = (display_column >= viewport.left_) ? display_column - viewport.left_ : 0;  
         }
-        
-        const std::string& line = buffer.GetLineAt(safe_row);
-        std::size_t screen_column = BufferColumnToRenderColumn(line, cursor.column_);
-
-        cursor_column = screen_column - viewport.left_ + 1;
     }
 
-    frame += CursorSequence(cursor_row, cursor_column);
+    frame += CursorSequence(cursor_row + 1, cursor_column + 1);
     frame += "\x1b[?25h";
     return frame;
 }

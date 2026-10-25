@@ -36,7 +36,10 @@ struct KeyEvent {
 
     static constexpr KeyEvent Character(char value) noexcept {
        //工厂函数,从Char生成一个KeyEvent
-       return {KeyCode::Character,value};
+       KeyEvent event;
+       event.code_=KeyCode::Character;
+       event.value_=value;
+       return event;
     }
 
     constexpr bool IsCharacter(char expected) const noexcept {
@@ -46,7 +49,7 @@ struct KeyEvent {
 
     constexpr bool IsControl(char expected) const noexcept {
         //判断当前KeyEvent是不是Ctrl-expected
-        return value_ == ControlKey(expected);
+        return code_ == KeyCode::Character && value_ == ControlKey(expected);
     }
 };
 

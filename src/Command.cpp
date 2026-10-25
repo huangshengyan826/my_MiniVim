@@ -19,7 +19,7 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
             case 'i': return GenerateCommand(ActionKind::InsertBefore);
             case 'a': return GenerateCommand(ActionKind::InsertAfter);
             case ':': return GenerateCommand(ActionKind::EnterCommandLine);
-            default: break;
+        default: break;
         }
         return {};
     }

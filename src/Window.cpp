@@ -11,7 +11,7 @@ void Window::Resize(ScreenSize terminal_size) {
     //底部留一行给命令或提示,其余作为正文区域;正文行数和列数都至少取1
     //修改视口即可
     viewport_.rows_ = (terminal_size.rows_ > 1) ? (terminal_size.rows_ - 1) : 1;
-    viewport_.columns_ = (terminal_size.columns_ > 0) ? (terminal_size.columns_ - 1) : 1;
+    viewport_.columns_ = (terminal_size.columns_ > 0) ? (terminal_size.columns_ ) : 1;
 }
 
 void Window::ApplyMotion(const Buffer& buffer, Motion motion) {
@@ -42,14 +42,12 @@ void Window::EnsureCursorVisible(const Buffer& buffer) {
         viewport_.top_ = cursor_.row_ - viewport_.rows_ + 1;
     }
 
-    const std::string& line = buffer.GetLineAt(cursor_.row_);
-    std::size_t screen_column = BufferColumnToRenderColumn(line,cursor_.column_);
-
-    if (screen_column < viewport_.left_){
-        viewport_.left_ = screen_column;
+    
+    if (cursor_.column_ < viewport_.left_){
+        viewport_.left_ = cursor_.column_;
     }
-    else if(screen_column >= viewport_.left_ + viewport_.columns_){
-        viewport_.left_ = screen_column - viewport_.columns_ + 1;
+    else if(cursor_.column_ >= viewport_.left_ + viewport_.columns_){
+        viewport_.left_ = cursor_.column_ - viewport_.columns_ + 1;
     }
 }
 
@@ -68,17 +66,13 @@ void Window::SetCursor(const Buffer& buffer, Position position, bool allow_line_
     //1. 先限制行号,再根据该行长度和allow_line_end限制列号
     //2. 用新位置更新上下移动时的目标显示列
     //3. 调整视口,保证光标可见
-    std::size_t max_row = buffer.GetLineCount() - 1;
-    cursor_.row_ = std::min(position.row_,max_row);
+    cursor_.row_ = std::min(position.row_, buffer.GetLineCount()-1);
 
-    const std::string& line = buffer.GetLineAt(cursor_.row_);
-    std::size_t max_column = line.length();
-    if (!allow_line_end && max_column > 0){
-        max_column--;
-    }
-    cursor_.column_ = std::min(position.column_,max_column);
-
-    desired_column_ = BufferColumnToRenderColumn(line,cursor_.column_);
+    size_t line_length = buffer.GetLineAt(cursor_.row_).size();
+    size_t max_column = allow_line_end ? line_length : (line_length==0 ? 0:line_length - 1);
+    
+    cursor_.column_ = std::min(position.column_, max_column);
+    desired_column_ = BufferColumnToRenderColumn(buffer.GetLineAt(cursor_.row_), cursor_.column_);
 
     EnsureCursorVisible(buffer);
 }
@@ -99,15 +93,11 @@ void Window::MoveLeft(const Buffer& buffer, std::size_t count) {
 
 void Window::MoveRight(const Buffer& buffer, std::size_t count) {
     //向右移动count个字符,最多到最后一个字符,并更新目标显示列
-    const std::string& line = buffer.GetLineAt(cursor_.row_);
-    std::size_t max_column = line.length();
-
-    if (max_column > 0){
-        max_column--;
-    }
-
-    cursor_.column_ = std::min(cursor_.column_ + count , max_column);
-    desired_column_ = BufferColumnToRenderColumn(line,cursor_.column_);
+    size_t line_length = buffer.GetLineAt(cursor_.row_).size();
+    size_t max_column = (line_length==0) ? 0 : line_length - 1;
+    
+    cursor_.column_ = std::min(cursor_.column_ + count, max_column);
+    desired_column_ = BufferColumnToRenderColumn(buffer.GetLineAt(cursor_.row_), cursor_.column_);
 }
 
 
@@ -125,20 +115,26 @@ void Window::MoveUp(const Buffer& buffer, std::size_t count) {
     std::size_t max_render_column = BufferColumnToRenderColumn(line,line.length());
     std::size_t target_render_column = std::min(max_render_column,desired_column_);
 
-    cursor_.column_ = RenderColumnToBufferColumn(line,target_render_column);
+    cursor_.column_ = std::min(target_render_column, max_render_column);
 }
 
 void Window::MoveDown(const Buffer& buffer, std::size_t count) {
     //先算目标行,最多到最后一行,再根据desired_screen_column_寻找目标字符
     //与向上移动一样,保留期望显示列
     std::size_t max_row = buffer.GetLineCount() - 1;
-    cursor_.row_ = std::min(max_row,cursor_.row_+count);
+    
+    if(cursor_.row_ + count <= max_row){
+        cursor_.row_ += count;
+    }
+    else{
+        cursor_.row_ = max_row;
+    }
 
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     std::size_t max_render_column = BufferColumnToRenderColumn(line,line.length());
     std::size_t target_render_column = std::min(max_render_column,desired_column_);
 
-    cursor_.column_ = RenderColumnToBufferColumn(line,target_render_column);
+    cursor_.column_ = std::min(target_render_column, max_render_column);
 }
 
 } // namespace sjtu

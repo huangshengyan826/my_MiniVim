@@ -13,19 +13,21 @@ Buffer::Buffer(const std::filesystem::path& path){
         return;
     }
 
-    std::ifstream file(path_.string());
+    std::ifstream file(path);
+    if(!file){
+        throw std::runtime_error("Failed to open: " + path.string());
+    }
+    std::string line;
 
-    if (file.is_open()){
-        std::string line;
-        while (std::getline(file,line)){
-            lines_.push_back(line);
-        }
-        
-        if (lines_.empty()){
-            lines_.push_back("");
-        }
-        
-        file.close();
+    while(std::getline(file, line)){
+        lines_.push_back(std::move(line));
+        line.clear();
+    }
+    if(file.bad()){
+        throw std::runtime_error("Failed to read:" + path.string());
+    }
+    if(lines_.empty()){
+        lines_.push_back("");
     }
     //从path指向的文件构造Buffer,你需要打开文件并且把文件内容填充进Buffer,并正确初始化一些状态.
     //注意path可能为空的边界情况
@@ -36,6 +38,7 @@ Buffer::Buffer(std::vector<std::string> lines, std::filesystem::path path) {
     path_ = path;
     if (lines_.empty()) {
         lines_.push_back("");
+        is_modified_ = false;
     }
 }
 
@@ -46,12 +49,6 @@ std::size_t Buffer::GetLineCount() const {
 
 const std::string& Buffer::GetLineAt(std::size_t row) const {
     //返回第row行的内容
-    if (lines_.empty()) {
-        return "";
-    }
-    if (row >= lines_.size()) {
-        return lines_.back(); 
-    }
     return lines_[row];
 }
 
@@ -72,26 +69,26 @@ bool Buffer::IsModified() const {
 void Buffer::InsertCharacter(std::size_t row, std::size_t column, char value) {
     //在第row行第col列插入一个value, 注意越界检查
    if (row<lines_.size() && column<=lines_[row].length()){
-    lines_[row].insert(column,1,value);
-    is_modified_ = true;
+        lines_[row].insert(lines_[row].begin() + static_cast<std::ptrdiff_t>(column), value);
+        is_modified_ = true;
    }
 }
 
 void Buffer::EraseCharacter(std::size_t row, std::size_t column) {
    //在第row行第col列删除一个value
-   if (row<lines_.size() && column<lines_[row].length()){
-    lines_[row].erase(column,1);
-    is_modified_ = true;
+   if (row<lines_.size() && column<=lines_[row].length()){
+        lines_[row].erase(lines_[row].begin() + static_cast<ptrdiff_t>(column));
+        is_modified_ = true;
    }
 }
 
 void Buffer::SplitLine(std::size_t row, std::size_t column) {
     //在第row行第col列分割,即在此处敲了回车键
     if (row<lines_.size() && column<=lines_[row].length()){
-        std::string right_part = lines_[row].substr(column);
-        std::string left_part = lines_[row].substr(0,column);
-        lines_[row] = left_part;
-        lines_.insert(lines_.begin()+row+1,right_part);
+        std::string& line = lines_[row];
+        std::string tail = line.substr(column);
+        line.erase(column);
+        lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(row) + 1, std::move(tail));
         
         is_modified_ = true;
     }
@@ -100,10 +97,11 @@ void Buffer::SplitLine(std::size_t row, std::size_t column) {
 void Buffer::JoinLine(std::size_t row) {
    //把第row + 1行合并进第row行
    if (row + 1 < lines_.size()){
-    lines_[row] += lines_[row+1];
-    lines_.erase(lines_.begin()+row+1);
+        std::string line = lines_[row + 1];
+        lines_.erase(lines_.begin() + static_cast<ptrdiff_t>(row) + 1);
+        lines_[row].append(line);
 
-    is_modified_ = true;
+        is_modified_ = true;
    }
 }
 
@@ -118,6 +116,9 @@ void Buffer::Save() {
 }
 
 void Buffer::SaveAs(const std::filesystem::path& path) {
+    if(path.empty()) {
+        return;
+    }
     path_ = path;
     WriteTo(path_);
     
@@ -127,14 +128,17 @@ void Buffer::SaveAs(const std::filesystem::path& path) {
 
 void Buffer::WriteTo(const std::filesystem::path& path) const {
    //实际将缓冲区中的内容写入path指向的文件中
-   std::ofstream file(path.string());
+   std::ofstream file(path);
 
-   if (file.is_open()){
-    for (std::size_t i=0;i<lines_.size();++i){
-        file << lines_[i] << "\n";
+   if(!file) {
+        throw std::runtime_error("Failed to open: " + path.string());
     }
-    file.close();
-   }
+    if(lines_.size() == 1 && lines_[0].empty()) {
+        return;
+    }
+    for(const auto &line : lines_) {
+        file << line << "\n";
+    }
 }
 
 } // namespace sjtu
