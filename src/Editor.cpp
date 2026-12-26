@@ -99,7 +99,7 @@ void Editor::Execute(const EditorAction& action) {
         return;
     case ActionKind::Move:
       if(action.motion_.has_value()){
-            window_.ApplyMotion(buffer_, *action.motion_);  
+            window_.ApplyMotion(buffer_, *action.motion_, action.count_);  
     //window_.ApplyMotion(buffer_,action.motion_.value());
             return;
         }
@@ -205,7 +205,7 @@ void Editor::HandleCommandLine(KeyEvent key) {
         ExecuteCommandLine();
         return;
     }
-    else if (key.code_==KeyCode::Backspace){
+    else if (key.code_==KeyCode::Backspace || key.code_ == KeyCode::Delete){
         if(!command_.empty()){
             command_.pop_back();
         }

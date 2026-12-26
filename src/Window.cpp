@@ -10,24 +10,37 @@ namespace sjtu {
 void Window::Resize(ScreenSize terminal_size) {
     //底部留一行给命令或提示,其余作为正文区域;正文行数和列数都至少取1
     //修改视口即可
-    viewport_.rows_ = (terminal_size.rows_ > 1) ? (terminal_size.rows_ - 1) : 1;
-    viewport_.columns_ = (terminal_size.columns_ > 0) ? (terminal_size.columns_ ) : 1;
+    viewport_.rows_ = std::max<std::size_t>(1, terminal_size.rows_ - 1);
+    viewport_.columns_ = std::max<std::size_t>(1, terminal_size.columns_);
 }
 
 void Window::ApplyMotion(const Buffer& buffer, Motion motion) {
+    ApplyMotion(buffer, motion, 1);
+}
+
+void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count) {
     //1. 根据方向调用对应的移动函数,Basic中每次移动一步,在Advanced中你可以改变count/添加别的case
     //2. 将行列限制在Normal模式的合法范围内(Buffer应始终至少有一行)
     //3. 调整视口,让移动后的光标可见(EnsureCursorVisible)
-    std::size_t count = 1;
+    if (count == 0) {
+        count = 1;
+    }
+    
     switch (motion){
-        case Motion::Left: MoveLeft(buffer,count);
-        break;
-        case Motion::Right: MoveRight(buffer,count);
-        break;
-        case Motion::Up: MoveUp(buffer,count);
-        break;
-        case Motion::Down: MoveDown(buffer,count);
-        break;
+        case Motion::Left: 
+            MoveLeft(buffer,count);
+            break;
+        case Motion::Right: 
+            MoveRight(buffer,count);
+            break;
+        case Motion::Up: 
+            MoveUp(buffer,count);
+            break;
+        case Motion::Down: 
+            MoveDown(buffer,count);
+            break;
+        default:
+            break; // 其余 Motion 后续板块实现
     }
     EnsureCursorVisible(buffer);
 }
@@ -43,11 +56,13 @@ void Window::EnsureCursorVisible(const Buffer& buffer) {
     }
 
     
-    if (cursor_.column_ < viewport_.left_){
-        viewport_.left_ = cursor_.column_;
+    const std::string& line = buffer.GetLineAt(cursor_.row_);
+    std::size_t display_col = BufferColumnToRenderColumn(line, cursor_.column_);
+    if (display_col < viewport_.left_){
+        viewport_.left_ = display_col;
     }
-    else if(cursor_.column_ >= viewport_.left_ + viewport_.columns_){
-        viewport_.left_ = cursor_.column_ - viewport_.columns_ + 1;
+    else if (display_col >= viewport_.left_ + viewport_.columns_){
+        viewport_.left_ = display_col - viewport_.columns_ + 1;
     }
 }
 
@@ -112,29 +127,27 @@ void Window::MoveUp(const Buffer& buffer, std::size_t count) {
     }
 
     const std::string& line = buffer.GetLineAt(cursor_.row_);
-    std::size_t max_render_column = BufferColumnToRenderColumn(line,line.length());
-    std::size_t target_render_column = std::min(max_render_column,desired_column_);
-
-    cursor_.column_ = std::min(target_render_column, max_render_column);
+    std::size_t column = RenderColumnToBufferColumn(line, desired_column_);
+    std::size_t max_column = line.empty() ? 0 : line.size() - 1;
+    cursor_.column_ = std::min(column, max_column);
 }
 
 void Window::MoveDown(const Buffer& buffer, std::size_t count) {
     //先算目标行,最多到最后一行,再根据desired_screen_column_寻找目标字符
     //与向上移动一样,保留期望显示列
-    std::size_t max_row = buffer.GetLineCount() - 1;
-    
-    if(cursor_.row_ + count <= max_row){
+    std::size_t last_row = buffer.GetLineCount() - 1;
+
+    if(cursor_.row_ + count <= last_row){
         cursor_.row_ += count;
     }
     else{
-        cursor_.row_ = max_row;
+        cursor_.row_ = last_row;
     }
 
     const std::string& line = buffer.GetLineAt(cursor_.row_);
-    std::size_t max_render_column = BufferColumnToRenderColumn(line,line.length());
-    std::size_t target_render_column = std::min(max_render_column,desired_column_);
-
-    cursor_.column_ = std::min(target_render_column, max_render_column);
+    std::size_t column = RenderColumnToBufferColumn(line, desired_column_);
+    std::size_t max_column = line.empty() ? 0 : line.size() - 1;
+    cursor_.column_ = std::min(column, max_column);
 }
 
 } // namespace sjtu

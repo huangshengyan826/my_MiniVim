@@ -15,9 +15,13 @@ namespace sjtu {
 class Window {
 
 public:
+    static constexpr std::size_t CURSWANT_MAX = static_cast<std::size_t>(-1);
+
     void Resize(ScreenSize terminal_size);
 
     void ApplyMotion(const Buffer& buffer, Motion motion);
+
+    void ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count);
 
     void EnsureCursorVisible(const Buffer& buffer);
 
@@ -25,6 +29,11 @@ public:
     void SetCursor(const Buffer& buffer, Position position, bool allow_line_end);
     const Position& GetCursor() const ;
     const Viewport& GetViewport() const ;
+
+    std::size_t GetCurswant() const { return desired_column_; }
+    void SetCurswant(std::size_t col) { desired_column_ = col; }
+    void SetTop(std::size_t top) { viewport_.top_ = top; }
+    void SetLeft(std::size_t left) { viewport_.left_ = left; }
 
 private:
     void MoveLeft(const Buffer& buffer, size_t count);

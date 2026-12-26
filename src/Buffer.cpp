@@ -6,10 +6,10 @@ namespace sjtu {
 
 Buffer::Buffer(const std::filesystem::path& path){
     path_ = path;
+    is_modified_ = false;
 
     if (path_.empty()){
         lines_.push_back("");
-        is_modified_ = false;
         return;
     }
 
@@ -36,10 +36,10 @@ Buffer::Buffer(const std::filesystem::path& path){
 Buffer::Buffer(std::vector<std::string> lines, std::filesystem::path path) {
     lines_ = lines;
     path_ = path;
-    if (lines_.empty()) {
+    if (lines_.empty()){
         lines_.push_back("");
-        is_modified_ = false;
     }
+    is_modified_ = false;
 }
 
 std::size_t Buffer::GetLineCount() const {
@@ -68,18 +68,24 @@ bool Buffer::IsModified() const {
 
 void Buffer::InsertCharacter(std::size_t row, std::size_t column, char value) {
     //在第row行第col列插入一个value, 注意越界检查
-   if (row<lines_.size() && column<=lines_[row].length()){
+    if (row<lines_.size() && column<=lines_[row].length()){
         lines_[row].insert(lines_[row].begin() + static_cast<std::ptrdiff_t>(column), value);
         is_modified_ = true;
-   }
+    }
+    else{
+        return;
+    }
 }
 
 void Buffer::EraseCharacter(std::size_t row, std::size_t column) {
    //在第row行第col列删除一个value
-   if (row<lines_.size() && column<=lines_[row].length()){
+    if (row<lines_.size() && column<=lines_[row].length()){
         lines_[row].erase(lines_[row].begin() + static_cast<ptrdiff_t>(column));
         is_modified_ = true;
-   }
+    }
+    else{
+        return;
+    }
 }
 
 void Buffer::SplitLine(std::size_t row, std::size_t column) {
@@ -92,17 +98,23 @@ void Buffer::SplitLine(std::size_t row, std::size_t column) {
         
         is_modified_ = true;
     }
+    else{
+        return;
+    }
 }
 
 void Buffer::JoinLine(std::size_t row) {
    //把第row + 1行合并进第row行
-   if (row + 1 < lines_.size()){
+    if (row + 1 < lines_.size()){
         std::string line = lines_[row + 1];
         lines_.erase(lines_.begin() + static_cast<ptrdiff_t>(row) + 1);
         lines_[row].append(line);
 
         is_modified_ = true;
-   }
+    }
+    else{
+        return;
+    }
 }
 
 void Buffer::Save() {
@@ -117,7 +129,7 @@ void Buffer::Save() {
 
 void Buffer::SaveAs(const std::filesystem::path& path) {
     if(path.empty()) {
-        return;
+        throw std::runtime_error("No file name.");
     }
     path_ = path;
     WriteTo(path_);
@@ -137,8 +149,71 @@ void Buffer::WriteTo(const std::filesystem::path& path) const {
         return;
     }
     for(const auto &line : lines_) {
-        file << line << "\n";
+        file << line << '\n';
     }
+}
+
+void Buffer::EnsureNonEmpty() {
+    if (lines_.empty()) lines_.push_back("");
+}
+
+void Buffer::SetLine(std::size_t row, std::string content, bool mark_modified) {
+    if (row >= lines_.size()) return;
+    lines_[row] = std::move(content);
+    if (mark_modified) is_modified_ = true;
+}
+
+void Buffer::InsertLine(std::size_t row, std::string content, bool mark_modified) {
+    if (row > lines_.size()) row = lines_.size();
+    lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(row), std::move(content));
+    if (mark_modified) is_modified_ = true;
+}
+
+void Buffer::EraseLine(std::size_t row, bool mark_modified) {
+    if (row >= lines_.size()) return;
+    lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(row));
+    EnsureNonEmpty();
+    if (mark_modified) is_modified_ = true;
+}
+
+std::vector<std::string> Buffer::GetLines(std::size_t row_begin, std::size_t row_end) const {
+    if (row_begin > lines_.size()) row_begin = lines_.size();
+    if (row_end > lines_.size()) row_end = lines_.size();
+    if (row_begin >= row_end) return {};
+    return std::vector<std::string>(
+        lines_.begin() + static_cast<std::ptrdiff_t>(row_begin),
+        lines_.begin() + static_cast<std::ptrdiff_t>(row_end));
+}
+
+void Buffer::EraseRange(Position start, Position end) {
+    if (start.row_ > end.row_) {
+        std::swap(start, end);
+    }
+
+    if (start.row_ >= lines_.size() || end.row_ >= lines_.size()) {
+        return;
+    }
+
+    if (start.row_ == end.row_) {
+        auto& line = lines_[start.row_];
+        if (start.column_ <= line.size() && end.column_ <= line.size() && start.column_ <= end.column_) {
+            line.erase(start.column_, end.column_ - start.column_);
+        }
+    }
+
+    else {
+        std::string merged = lines_[start.row_].substr(0, start.column_);
+        if (end.column_ < lines_[end.row_].size()) {
+            merged += lines_[end.row_].substr(end.column_);
+        }
+
+        lines_[start.row_] = std::move(merged);
+        lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(start.row_ + 1),
+                     lines_.begin() + static_cast<std::ptrdiff_t>(end.row_ + 1));
+        EnsureNonEmpty();
+    }
+    
+    is_modified_ = true;
 }
 
 } // namespace sjtu

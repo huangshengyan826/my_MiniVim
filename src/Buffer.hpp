@@ -3,6 +3,9 @@
 
 #include <filesystem>
 #include <vector>
+#include <string>
+
+#include "Types.hpp"
 
 namespace sjtu {
 
@@ -28,6 +31,17 @@ public:
     void JoinLine(std::size_t row);
     void Save();
     void SaveAs(const std::filesystem::path& path);
+
+    // 新增: 行级与区间接口
+    void SetLine(std::size_t row, std::string content, bool mark_modified = true);
+    void InsertLine(std::size_t row, std::string content, bool mark_modified = true);
+    void EraseLine(std::size_t row, bool mark_modified = true);
+    void EraseRange(Position start, Position end);
+    std::vector<std::string> GetLines(std::size_t row_begin, std::size_t row_end) const;
+    void EnsureNonEmpty();
+    void SetModified(bool v) { is_modified_ = v; }
+    const std::filesystem::path& GetPath() const { return path_; }
+    void SetPath(const std::filesystem::path& p) { path_ = p; }
 
 private:
     void WriteTo(const std::filesystem::path& path) const;

@@ -7,8 +7,11 @@ Types.hpp
 #define MINIVIM_TYPES_HPP
 
 #include <cstddef>
+#include <string>
 
 namespace sjtu {
+
+constexpr std::size_t COUNT_MAX = 1000000;
 
 struct Position {
     //Buffer中的行号和字符下标;插入模式的column_可以等于该行长度
@@ -36,14 +39,50 @@ enum class Mode {
     Normal,
     Insert,
     CommandLine,
+    Visual,
+    VisualLine,
 };
 
 //Basic中支持的四个移动方向,可以由hjkl等按键生成
 enum class Motion {
-    Left,
-    Down,
-    Up,
-    Right,
+    // Basic
+    Left, Down, Up, Right,
+    // 行内
+    LineBegin,          // 0
+    LineFirstNonBlank,  // ^
+    LineEnd,            // $
+    // 行跳转
+    GotoFirstLine,      // gg
+    GotoLastLine,       // G
+    GotoLine,           // [count]gg / [count]G
+    // 单词
+    WordForward, WordBackward, WordEnd, WordEndBackward,
+    WORDForward, WORDBackward, WORDEnd, WORDEndBackward,
+    // 括号/百分比
+    MatchBracket, PercentLine,
+    // 标记
+    GotoMark,
+    // 搜索
+    SearchNext, SearchPrev,
+};
+
+enum class RangeType {
+    CharacterwiseInclusive,
+    CharacterwiseExclusive,
+    Linewise,
+};
+
+struct Range {
+    Position start_{};
+    Position end_{};
+    RangeType type_{RangeType::CharacterwiseExclusive};
+    bool valid_{false};
+};
+
+struct RegisterContent {
+    std::string text_;
+    bool linewise_{false};
+    bool empty_{true};
 };
 
 } // namespace sjtu
