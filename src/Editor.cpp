@@ -93,38 +93,57 @@ void Editor::ProcessKey(KeyEvent key) {
 }
 
 void Editor::Execute(const EditorAction& action) {
-    //根据Action的种类调用对应模块
-    switch (action.kind_){
-    case ActionKind::None:
-        return;
-    case ActionKind::Move:
-      if(action.motion_.has_value()){
-            window_.ApplyMotion(buffer_, *action.motion_, action.count_);  
-    //window_.ApplyMotion(buffer_,action.motion_.value());
+    switch (action.kind_) {
+        case ActionKind::None:
+            return;
+        case ActionKind::Move:
+            if (action.motion_.has_value()) {
+                if (*action.motion_ == Motion::SearchNext || *action.motion_ == Motion::SearchPrev) {
+                    if (has_last_search_) {
+                        bool fwd = (*action.motion_ == Motion::SearchNext) ? last_search_forward_ : !last_search_forward_;
+                        DoSearch(last_search_pattern_, fwd, action.count_);
+                    }
+                }
+                else {
+                    window_.ApplyMotion(buffer_, *action.motion_, action.count_);
+                }
+            }
+            return;
+        case ActionKind::InsertBefore:
+            EnterInsert(window_.GetCursor());
+            return;
+        case ActionKind::InsertAfter: {
+            Position position = window_.GetCursor();
+            const std::string& line = buffer_.GetLineAt(position.row_);
+            if (!line.empty()) {
+                position.column_++;
+            }
+
+            EnterInsert(position);
             return;
         }
-    case ActionKind::InsertBefore:
-        //进入InsertMode,Editor自己就有对应方法
-        EnterInsert(window_.GetCursor());
-        return;
-    case ActionKind::InsertAfter: {
-        //从当前Char之后进入InsertMode
-        //特判:如果Buffer表示当前Cursor所在的行是空的怎么办?
-        Position position = window_.GetCursor();
-        const std::string& line = buffer_.GetLineAt(position.row_);
-        if (!line.empty()){
-            position.column_++;
+        case ActionKind::EnterCommandLine:
+            mode_ = Mode::CommandLine;
+            command_.clear();
+            message_.clear();
+            return;
+        case ActionKind::SetMark:
+            marks_[action.char_arg_] = window_.GetCursor();
+            return;
+        case ActionKind::GotoMark: {
+            auto it = marks_.find(action.char_arg_);
+            if (it != marks_.end()) {
+                window_.SetCursor(buffer_, it->second, false);
+                window_.SetCurswant(BufferColumnToRenderColumn(buffer_.GetLineAt(it->second.row_), it->second.column_));
+            }
+            return;
         }
-        EnterInsert(position);
-        return;
-    }
-    case ActionKind::EnterCommandLine:
-        //进入Command Mode
-        //记得清空当前的message之类的遗留状态
-        mode_ = Mode::CommandLine;
-        command_.clear();
-        message_.clear();
-        return;
+        case ActionKind::StartSearch:
+            in_search_input_ = true;
+            search_forward_ = action.search_forward_;
+            search_pattern_.clear();
+            message_.clear();
+            return;
     }
 }
 
@@ -236,7 +255,6 @@ void Editor::ExecuteCommandLine() {
         arg = Trim(command.substr(sep + 1));
     }
 
-
     if (name == "w" ) {
         SaveBuffer(arg.empty() ? std::filesystem::path{} : std::filesystem::path{arg});
     }
@@ -280,6 +298,129 @@ bool Editor::SaveBuffer(const std::filesystem::path& path) {
 
     message_ = "\"" + buffer_.GetDisplayName() + "\"saved" + std::to_string(buffer_.GetLineCount()) + "L written";
     return true;
+}
+
+void Editor::HandleSearchInput(KeyEvent key) {
+    if (key.code_ == KeyCode::Escape) {
+        in_search_input_ = false;
+        search_pattern_.clear();
+        return;
+    }
+    if (key.code_ == KeyCode::Enter) {
+        std::string pat = search_pattern_;
+        in_search_input_ = false;
+        search_pattern_.clear();
+        if (pat.empty()) {
+            if (!has_last_search_) {
+                return;
+            }
+            pat = last_search_pattern_;
+        }
+        else {
+            last_search_pattern_ = pat;
+            has_last_search_ = true;
+        }
+
+        last_search_forward_ = search_forward_;
+        DoSearch(pat, search_forward_, 1);
+        return;
+    }
+
+    if (key.code_ == KeyCode::Backspace) {
+        if (!search_pattern_.empty()) {
+            search_pattern_.pop_back();
+        }
+        return;
+    }
+
+    if (key.code_ == KeyCode::Character && IsPrintable(key.value_)) {
+        search_pattern_.push_back(key.value_);
+    }
+}
+
+void Editor::DoSearch(const std::string& pattern, bool forward, std::size_t count) {
+    if (pattern.empty()) {
+        return;
+    }
+
+    struct Match { std::size_t r, c; };
+    std::vector<Match> matches;
+    for (std::size_t r = 0; r < buffer_.GetLineCount(); ++r) {
+        const std::string& line = buffer_.GetLineAt(r);
+        if (line.empty()) {
+            continue;
+        }
+
+        for (std::size_t c = 0; c + pattern.size() <= line.size(); ++c) {
+            if (line.compare(c, pattern.size(), pattern) == 0) {
+                matches.push_back({r, c});
+            }
+        }
+    }
+
+    if (matches.empty()) {
+        return;
+    }
+
+    Position cur = window_.GetCursor();
+    auto less = [](const Match& m, const Position& p) {
+        return m.r < p.row_ || (m.r == p.row_ && m.c < p.column_);
+    };
+    std::size_t n = matches.size();
+    std::size_t idx = 0;
+
+    if (forward) {
+        std::size_t lo = 0, hi = n;
+        while (lo < hi) {
+            std::size_t mid = (lo + hi) / 2;
+            if (less(matches[mid], cur)) {
+                lo = mid + 1;
+            }
+            else {
+                hi = mid;
+            }
+        }
+
+        idx = lo;
+        if (idx < n && matches[idx].r == cur.row_ && matches[idx].c == cur.column_) {
+            ++idx;
+        }
+        if (idx >= n) {
+            idx = 0;
+        }
+    }
+    else {
+        std::size_t lo = 0, hi = n;
+        while (lo < hi) {
+            std::size_t mid = (lo + hi) / 2;
+            if (less(matches[mid], cur)) {
+                lo = mid + 1;
+            }
+            else {
+                hi = mid;
+            }
+        }
+
+        if (lo == 0) {
+            idx = n - 1;
+        }
+        else {
+            idx = lo - 1;
+        }
+    }
+
+    std::size_t steps = (count == 0) ? 0 : count - 1;
+    if (forward) {
+        idx = (idx + steps) % n;
+    }
+    else {
+        std::size_t back = steps % n;
+        idx = (idx + n - back) % n;
+    }
+
+    Position target{matches[idx].r, matches[idx].c};
+    window_.SetCursor(buffer_, target, false);
+    window_.SetCurswant(BufferColumnToRenderColumn(buffer_.GetLineAt(target.row_), target.column_));
 }
 
 } // namespace sjtu

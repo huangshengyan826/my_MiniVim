@@ -8,6 +8,7 @@ Editor负责协调各个模块,保存当前模式,并根据输入调用Buffer和
 
 #include <filesystem>
 #include <string>
+#include <map>
 
 #include "Buffer.hpp"
 #include "Command.hpp"
@@ -51,6 +52,9 @@ private:
     void LeaveCommandLine();
 
     bool SaveBuffer(const std::filesystem::path& path = {});
+    
+    void HandleSearchInput(KeyEvent key);
+    void DoSearch(const std::string& pattern, bool forward, std::size_t count);
 
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
@@ -62,6 +66,14 @@ private:
     std::string command_; //命令行模式下已经输入的内容,不含开头的冒号
     std::string message_; //底部的提示或错误信息
     bool running_{true}; //设为false后结束主循环
+    
+    bool in_search_input_{false};
+    bool search_forward_{true};
+    std::string search_pattern_;       // 当前输入
+    std::string last_search_pattern_;  // 上次提交的
+    bool last_search_forward_{true};
+    bool has_last_search_{false};
+    std::map<char, Position> marks_;   // a-z 局部标记
 };
 
 } // namespace sjtu

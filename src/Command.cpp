@@ -7,6 +7,9 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
     if (key.code_ == KeyCode::Escape) {
         count_buf_.clear();
         collecting_count_ = false;
+        pending_g_ = false;
+        pending_mark_set_ = false;
+        pending_mark_goto_ = false;
         return {};
     }
 
@@ -18,6 +21,75 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
     }
     if (key.code_ == KeyCode::Character && key.value_ == '0' && collecting_count_) {
         count_buf_.push_back('0');
+        return {};
+    }
+
+    // pending g
+    if (pending_g_) {
+        pending_g_ = false;
+        if (key.code_ == KeyCode::Character) {
+            std::size_t count = 1; bool explicit_count = false;
+            if (collecting_count_) {
+                explicit_count = true; count = 0;
+                for (char c : count_buf_) {
+                    std::size_t digit = static_cast<std::size_t>(c - '0');
+                    if (count > (COUNT_MAX - digit) / 10) {
+                        count = COUNT_MAX;
+                    }
+                    else {
+                        count = count * 10 + digit;
+                    }
+                }
+                count_buf_.clear(); collecting_count_ = false;
+            }
+
+            EditorAction a;
+            if (key.value_ == 'g') {
+                if (explicit_count) {
+                    a = GenerateMotion(Motion::GotoLine);
+                    a.count_ = count; a.has_count_ = true;
+                }
+                else {
+                    a = GenerateMotion(Motion::GotoFirstLine);
+                }
+                return a;
+            }
+
+            if (key.value_ == 'e') {
+                a = GenerateMotion(Motion::WordEndBackward); a.count_ = count; a.has_count_ = explicit_count;
+                return a;
+            }
+
+            if (key.value_ == 'E') {
+                a = GenerateMotion(Motion::WORDEndBackward); a.count_ = count; a.has_count_ = explicit_count;
+                return a;
+            }
+        }
+
+        return {};
+    }
+
+    // pending mark set: m{a-z}
+    if (pending_mark_set_) {
+        pending_mark_set_ = false;
+        if (key.code_ == KeyCode::Character && key.value_ >= 'a' && key.value_ <= 'z') {
+            EditorAction a;
+            a.kind_ = ActionKind::SetMark;
+            a.char_arg_ = key.value_;
+            return a;
+        }
+        return {};
+    }
+
+    // pending mark goto: '{a-z}
+    if (pending_mark_goto_) {
+        pending_mark_goto_ = false;
+        if (key.code_ == KeyCode::Character && key.value_ >= 'a' && key.value_ <= 'z') {
+            EditorAction a;
+            a.kind_ = ActionKind::GotoMark;
+            a.char_arg_ = key.value_;
+            return a;
+        }
         return {};
     }
 
@@ -50,6 +122,45 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
             case 'i': a = GenerateCommand(ActionKind::InsertBefore); break;
             case 'a': a = GenerateCommand(ActionKind::InsertAfter); break;
             case ':': a = GenerateCommand(ActionKind::EnterCommandLine); break;
+            case '0': a = GenerateMotion(Motion::LineBegin); break;
+            case '^': a = GenerateMotion(Motion::LineFirstNonBlank); break;
+            case '$': a = GenerateMotion(Motion::LineEnd); break;
+            case 'G':
+                if (explicit_count) {
+                    a = GenerateMotion(Motion::GotoLine); a.count_ = count; a.has_count_ = true;
+                }
+                else {
+                    a = GenerateMotion(Motion::GotoLastLine);
+                }
+                return a;
+            case 'w': a = GenerateMotion(Motion::WordForward); break;
+            case 'b': a = GenerateMotion(Motion::WordBackward); break;
+            case 'e': a = GenerateMotion(Motion::WordEnd); break;
+            case 'W': a = GenerateMotion(Motion::WORDForward); break;
+            case 'B': a = GenerateMotion(Motion::WORDBackward); break;
+            case 'E': a = GenerateMotion(Motion::WORDEnd); break;
+            case '%':
+                if (explicit_count) {
+                    a = GenerateMotion(Motion::PercentLine); a.count_ = count; a.has_count_ = true;
+                    return a;
+                }
+                a = GenerateMotion(Motion::MatchBracket);
+                return a;
+            case 'g': pending_g_ = true; return {};
+            case 'm': pending_mark_set_ = true; return {};
+            case '\'': pending_mark_goto_ = true; return {};
+            case '/': {
+                a = GenerateCommand(ActionKind::StartSearch);
+                a.search_forward_ = true;
+                return a;
+            }
+            case '?': {
+                a = GenerateCommand(ActionKind::StartSearch);
+                a.search_forward_ = false;
+                return a;
+            }
+            case 'n': a = GenerateMotion(Motion::SearchNext); break;
+            case 'N': a = GenerateMotion(Motion::SearchPrev); break;
             default: return {};
         }
         a.count_ = count;

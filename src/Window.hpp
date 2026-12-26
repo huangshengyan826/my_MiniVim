@@ -35,6 +35,9 @@ public:
     void SetTop(std::size_t top) { viewport_.top_ = top; }
     void SetLeft(std::size_t left) { viewport_.left_ = left; }
 
+    // P1: 设置光标并显式指定 curswant 策略
+    void SetCursorKeepCurswant(const Buffer& buffer, Position position, bool allow_line_end);
+
 private:
     void MoveLeft(const Buffer& buffer, size_t count);
     void MoveRight(const Buffer& buffer, size_t count);
@@ -44,6 +47,16 @@ private:
     Position cursor_{}; //Buffer中的光标位置
     Viewport viewport_{}; //正文可见区域及其滚动偏移
     size_t desired_column_{0}; //上下移动时希望保持的显示列,经过短行时也保留这个目标
+
+    void MoveLineBegin(const Buffer& buffer);
+    void MoveLineFirstNonBlank(const Buffer& buffer);
+    void MoveLineEnd(const Buffer& buffer, std::size_t count);
+    void MoveGotoLine(const Buffer& buffer, std::size_t line_number);
+    void MoveWord(const Buffer& buffer, std::size_t count, bool big_word, bool backward, bool dummy);
+    void MoveWordEnd(const Buffer& buffer, std::size_t count, bool big_word);
+    void MoveWordEndBackward(const Buffer& buffer, std::size_t count, bool big_word);
+    void MoveMatchBracket(const Buffer& buffer);
+    void MovePercentLine(const Buffer& buffer, std::size_t count);
 };
 
 } // namespace sjtu

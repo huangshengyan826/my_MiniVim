@@ -24,6 +24,9 @@ enum class ActionKind {
     InsertAfter,
     EnterCommandLine,
     //在Advanced部分中你很可能需要添加别的ActionKind
+    SetMark,
+    GotoMark,
+    StartSearch,
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
@@ -36,6 +39,10 @@ struct EditorAction {
     std::size_t count_{1};
     bool has_count_{false};
     char char_arg_{0};
+
+    bool is_explicit_count_{false};
+    std::string search_arg_{};   // / ? 的输入串
+    bool search_forward_{true};
 };
 
 
@@ -55,6 +62,12 @@ private:
 
     std::string count_buf_;
     bool collecting_count_{false};
+
+    // pending 状态
+    bool pending_g_{false}; // 已输入 g，等待 g / e / E
+    bool pending_mark_set_{false};  // 已输入 m，等待 {a-z}
+    bool pending_mark_goto_{false}; // 已输入 '，等待 {a-z}
+    bool pending_percent_{false};   // 已输入数字 + %（由 count 触发）
 };
 
 } // namespace sjtu
