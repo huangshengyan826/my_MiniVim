@@ -56,6 +56,13 @@ private:
     void HandleSearchInput(KeyEvent key);
     void DoSearch(const std::string& pattern, bool forward, std::size_t count);
 
+    void DoDeleteChar(std::size_t count);
+    void DoDeleteCharBackward(std::size_t count);
+    void DoReplaceChar(char ch, std::size_t count);
+    void DoToggleCase(std::size_t count);
+    void DoJoinLines(std::size_t count);
+    void OpenLine(bool below);
+
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
     Window window_; //光标和当前可见区域
@@ -74,6 +81,11 @@ private:
     bool last_search_forward_{true};
     bool has_last_search_{false};
     std::map<char, Position> marks_;   // a-z 局部标记
+
+    bool insert_session_modified_{false};   // 本次 Insert session 是否实际改了文本
+    bool insert_session_active_{false};
+    std::size_t insert_repeat_count_{1};    // 当前 Insert 的 count
+    bool insert_from_count_{false};
 };
 
 } // namespace sjtu

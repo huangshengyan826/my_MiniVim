@@ -144,6 +144,43 @@ void Editor::Execute(const EditorAction& action) {
             search_pattern_.clear();
             message_.clear();
             return;
+
+        case ActionKind::InsertLineBegin: { // I
+            Position p = window_.GetCursor();
+            const std::string& line = buffer_.GetLineAt(p.row_);
+            std::size_t col = 0;
+            while (col < line.size() && line[col] == ' ') ++col;
+            if (col >= line.size()) col = 0;
+            EnterInsert(Position{p.row_, col});
+            return;
+        }
+        case ActionKind::InsertLineEnd: { // A
+            Position p = window_.GetCursor();
+            std::size_t len = buffer_.GetLineAt(p.row_).size();
+            EnterInsert(Position{p.row_, len});
+            return;
+        }
+        case ActionKind::OpenLineBelow:
+            OpenLine(true);
+            return;
+        case ActionKind::OpenLineAbove:
+            OpenLine(false);
+            return;
+        case ActionKind::DeleteChar:
+            DoDeleteChar(action.count_);
+            return;
+        case ActionKind::DeleteCharBackward:
+            DoDeleteCharBackward(action.count_);
+            return;
+        case ActionKind::ReplaceChar:
+            DoReplaceChar(action.char_arg_, action.count_);
+            return;
+        case ActionKind::ToggleCase:
+            DoToggleCase(action.count_);
+            return;
+        case ActionKind::JoinLines:
+            DoJoinLines(action.count_);
+            return;
     }
 }
 
@@ -157,57 +194,80 @@ void Editor::HandleInsert(KeyEvent key) {
     //修改内容后记得同步Window中的光标,插入模式允许光标位于line.size()
     Position cursor = window_.GetCursor();
 
-    if (key.code_==KeyCode::Escape){
+    if (key.code_ == KeyCode::Escape) {
         LeaveInsert();
         return;
     }
-    else if(key.code_==KeyCode::Enter){
-        buffer_.SplitLine(cursor.row_,cursor.column_);
-        window_.SetCursor(buffer_,Position{cursor.row_+1,0},true);
+    else if (key.code_ == KeyCode::Enter) {
+        buffer_.SplitLine(cursor.row_, cursor.column_);
+        window_.SetCursor(buffer_, Position{cursor.row_ + 1, 0}, true);
+        insert_session_modified_ = true;
         return;
     }
-    else if(key.code_==KeyCode::Backspace){
-        if(cursor.column_ > 0) {
+    else if (key.code_ == KeyCode::Backspace) {
+        if (cursor.column_ > 0) {
             buffer_.EraseCharacter(cursor.row_, cursor.column_ - 1);
             window_.SetCursor(buffer_, Position{cursor.row_, cursor.column_ - 1}, true);
+            insert_session_modified_ = true;
         }
-        else if(cursor.row_ > 0) {
+        else if (cursor.row_ > 0) {
             std::size_t prev_len = buffer_.GetLineAt(cursor.row_ - 1).size();
-            buffer_.JoinLine(cursor.row_ - 1); 
+            buffer_.JoinLine(cursor.row_ - 1);
             window_.SetCursor(buffer_, Position{cursor.row_ - 1, prev_len}, true);
+            insert_session_modified_ = true;
         }
     }
-    else if(key.code_==KeyCode::Character){
-        if(key.value_ == '\t') {
+    else if (key.code_ == KeyCode::Delete) {
+        // <Del>：删当前字符，或在行末删换行合并下一行
+        const std::string& line = buffer_.GetLineAt(cursor.row_);
+        if (cursor.column_ < line.size()) {
+            buffer_.EraseCharacter(cursor.row_, cursor.column_);
+            window_.SetCursor(buffer_, cursor, true);
+            insert_session_modified_ = true;
+        }
+        else if (cursor.row_ + 1 < buffer_.GetLineCount()) {
+            buffer_.JoinLine(cursor.row_);
+            window_.SetCursor(buffer_, cursor, true);
+            insert_session_modified_ = true;
+        }
+        return;
+    }
+    else if (key.code_ == KeyCode::Character) {
+        if (key.value_ == '\t') {
             buffer_.InsertCharacter(cursor.row_, cursor.column_, '\t');
             window_.SetCursor(buffer_, Position{cursor.row_, cursor.column_ + 1}, true);
+            insert_session_modified_ = true;
         }
-        else if(IsPrintable(key.value_)) {
+        else if (IsPrintable(key.value_)) {
             buffer_.InsertCharacter(cursor.row_, cursor.column_, key.value_);
             window_.SetCursor(buffer_, Position{cursor.row_, cursor.column_ + 1}, true);
+            insert_session_modified_ = true;
         }
-        return ;
+        return;
     }
 }
 
 void Editor::EnterInsert(Position position) {
-    //切换到Insert模式,设置插入位置并清除旧提示;允许光标停在行尾字符之后
     mode_ = Mode::Insert;
     message_.clear();
-        
+    insert_session_modified_ = false;
+    insert_session_active_ = true;
     window_.SetCursor(buffer_, position, true);
 }
 
 void Editor::LeaveInsert() {
-    //从插入位置回到Normal模式的字符位置:不在行首时先左移一列,再限制光标范围
     mode_ = Mode::Normal;
     Position cursor_position = window_.GetCursor();
-
-    if(cursor_position.column_ > 0 ){
-        cursor_position.column_ --;
+    if (cursor_position.column_ > 0) {
+        cursor_position.column_--;
     }
 
-    window_.SetCursor(buffer_,cursor_position,false);
+    window_.SetCursor(buffer_, cursor_position, false);
+    if (!insert_session_modified_ && !buffer_.IsModified()) {
+        // 没有有效修改时保持 modified 状态
+    }
+
+    insert_session_active_ = false;
 }
 
 
@@ -421,6 +481,147 @@ void Editor::DoSearch(const std::string& pattern, bool forward, std::size_t coun
     Position target{matches[idx].r, matches[idx].c};
     window_.SetCursor(buffer_, target, false);
     window_.SetCurswant(BufferColumnToRenderColumn(buffer_.GetLineAt(target.row_), target.column_));
+}
+
+void Editor::OpenLine(bool below) {
+    Position p = window_.GetCursor();
+    std::size_t insert_row = below ? p.row_ + 1 : p.row_;
+    buffer_.InsertLine(insert_row, "");
+    EnterInsert(Position{insert_row, 0});
+}
+
+void Editor::DoDeleteChar(std::size_t count) {
+    Position p = window_.GetCursor();
+    const std::string& line = buffer_.GetLineAt(p.row_);
+    if (line.empty()) {
+        return;
+    }
+
+    std::size_t del = std::min(count, line.size() - p.column_);
+    for (std::size_t i = 0; i < del; ++i) {
+        buffer_.EraseCharacter(p.row_, p.column_);
+    }
+
+    const std::string& nl = buffer_.GetLineAt(p.row_);
+    if (p.column_ >= nl.size() && !nl.empty()) {
+        window_.SetCursor(buffer_, Position{p.row_, nl.size() - 1}, false);
+    }
+    else {
+        window_.SetCursor(buffer_, Position{p.row_, p.column_}, false);
+    }
+}
+
+void Editor::DoDeleteCharBackward(std::size_t count) {
+    Position p = window_.GetCursor();
+    if (p.column_ == 0) {
+        return;
+    }
+
+    std::size_t del = std::min(count, p.column_);
+    for (std::size_t i = 0; i < del; ++i) {
+        buffer_.EraseCharacter(p.row_, p.column_ - 1 - i);
+    }
+
+    window_.SetCursor(buffer_, Position{p.row_, p.column_ - del}, false);
+}
+
+void Editor::DoReplaceChar(char ch, std::size_t count) {
+    Position p = window_.GetCursor();
+    const std::string& line = buffer_.GetLineAt(p.row_);
+    if (line.empty() || p.column_ + count > line.size()) {
+        return;
+    }
+
+    std::string newline = line;
+    for (std::size_t i = 0; i < count; ++i) {
+        newline[p.column_ + i] = ch;
+    }
+
+    buffer_.SetLine(p.row_, newline);
+    window_.SetCursor(buffer_, Position{p.row_, p.column_ + count - 1}, false);
+}
+
+void Editor::DoToggleCase(std::size_t count) {
+    Position p = window_.GetCursor();
+    std::string line = buffer_.GetLineAt(p.row_);
+    if (line.empty()) {
+        return;
+    }
+
+    std::size_t n = std::min(count, line.size() - p.column_);
+    bool changed = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        char& c = line[p.column_ + i];
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+            changed = true;
+        }
+        else if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        buffer_.SetLine(p.row_, line);
+    }
+
+    std::size_t target = p.column_ + n;
+    if (target >= line.size()) {
+        target = line.size() - 1;
+    }
+    
+    window_.SetCursor(buffer_, Position{p.row_, target}, false);
+}
+
+void Editor::DoJoinLines(std::size_t count) {
+    std::size_t join_count = std::max<std::size_t>(2, count);
+    Position p = window_.GetCursor();
+    std::size_t row = p.row_;
+    std::size_t merged_len = buffer_.GetLineAt(row).size();
+    std::size_t last_append_start = merged_len;
+
+    for (std::size_t k = 1; k < join_count && row + 1 < buffer_.GetLineCount(); ++k) {
+        std::string cur = buffer_.GetLineAt(row);
+        std::string next = buffer_.GetLineAt(row + 1);
+        // 去下一行前导空格/Tab
+        std::size_t idx = 0;
+        while (idx < next.size() && (next[idx] == ' ' || next[idx] == '\t')) {
+            ++idx;
+        }
+
+        std::string trimmed = next.substr(idx);
+
+        std::size_t append_pos = cur.size();
+        if (!trimmed.empty()) {
+            bool cur_nonempty = !cur.empty();
+            bool cur_tail_blank = cur_nonempty && (cur.back() == ' ' || cur.back() == '\t');
+            if (cur_nonempty && !cur_tail_blank && trimmed[0] != ')') {
+                cur.push_back(' ');
+                append_pos = cur.size(); // 新接入内容开头（分隔空格后）
+            }
+            // 若没有分隔空格，append_pos 仍是原 cur 末尾
+            if (cur.size() == append_pos && cur_nonempty && !cur_tail_blank && trimmed[0] == ')') {
+                append_pos = cur.size();
+            }
+
+            cur += trimmed;
+            if (append_pos == cur.size() - trimmed.size() && append_pos != last_append_start) {}
+        }
+
+        buffer_.SetLine(row, cur);
+        buffer_.EraseLine(row + 1);
+        merged_len = cur.size();
+        last_append_start = append_pos;
+    }
+
+    std::size_t final_len = buffer_.GetLineAt(row).size();
+    std::size_t target_col = last_append_start;
+    if (target_col >= final_len) {
+        target_col = final_len == 0 ? 0 : final_len - 1;
+    }
+    
+    window_.SetCursor(buffer_, Position{row, target_col}, false);
 }
 
 } // namespace sjtu

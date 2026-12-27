@@ -10,6 +10,7 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         pending_g_ = false;
         pending_mark_set_ = false;
         pending_mark_goto_ = false;
+        pending_replace_ = false;
         return {};
     }
 
@@ -93,6 +94,21 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         return {};
     }
 
+    // pending_replace_
+        if (pending_replace_) {
+            pending_replace_ = false;
+            std::size_t c = pending_replace_count_;
+            pending_replace_count_ = 1;
+        if (key.code_ == KeyCode::Character && key.value_ >= 0x20 && key.value_ < 0x7F) {
+            EditorAction a = GenerateCommand(ActionKind::ReplaceChar);
+            a.char_arg_ = key.value_;
+            a.count_ = c;
+            a.has_count_ = true;
+            return a;
+        }
+        return {};
+    }
+
     std::size_t count = 1;
     bool explicit_count = false;
     if (collecting_count_) {
@@ -161,6 +177,23 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
             }
             case 'n': a = GenerateMotion(Motion::SearchNext); break;
             case 'N': a = GenerateMotion(Motion::SearchPrev); break;
+
+            case 'I': a = GenerateCommand(ActionKind::InsertLineBegin); break;
+            case 'A': a = GenerateCommand(ActionKind::InsertLineEnd); break;
+            case 'o': a = GenerateCommand(ActionKind::OpenLineBelow); break;
+            case 'O': a = GenerateCommand(ActionKind::OpenLineAbove); break;
+            case 'x': a = GenerateCommand(ActionKind::DeleteChar); break;
+            case 'X': a = GenerateCommand(ActionKind::DeleteCharBackward); break;
+            case '~': a = GenerateCommand(ActionKind::ToggleCase); break;
+            case 'J': a = GenerateCommand(ActionKind::JoinLines); break;
+            case 'r': {
+                pending_replace_ = true;
+                pending_replace_count_ = count;
+                collecting_count_ = false;
+                count_buf_.clear();
+                return {};
+            }
+            
             default: return {};
         }
         a.count_ = count;

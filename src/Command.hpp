@@ -27,6 +27,16 @@ enum class ActionKind {
     SetMark,
     GotoMark,
     StartSearch,
+
+    InsertLineBegin,      // I
+    InsertLineEnd,        // A
+    OpenLineBelow,        // o
+    OpenLineAbove,        // O
+    DeleteChar,           // x
+    DeleteCharBackward,   // X
+    ReplaceChar,          // r{char}
+    ToggleCase,           // ~
+    JoinLines,            // J
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
@@ -68,6 +78,9 @@ private:
     bool pending_mark_set_{false};  // 已输入 m，等待 {a-z}
     bool pending_mark_goto_{false}; // 已输入 '，等待 {a-z}
     bool pending_percent_{false};   // 已输入数字 + %（由 count 触发）
+
+    bool pending_replace_{false}; // r 等待一个字符
+    std::size_t pending_replace_count_{1};
 };
 
 } // namespace sjtu
