@@ -9,6 +9,7 @@ Editor负责协调各个模块,保存当前模式,并根据输入调用Buffer和
 #include <filesystem>
 #include <string>
 #include <map>
+#include <vector>
 
 #include "Buffer.hpp"
 #include "Command.hpp"
@@ -63,6 +64,12 @@ private:
     void DoJoinLines(std::size_t count);
     void OpenLine(bool below);
 
+    void WriteRegister(const std::string& text, bool linewise);
+    std::string RegisterText(bool& linewise) const;
+    Range ComputeMotionRange(const Motion& motion, std::size_t count, bool& ok);
+    void DoDeleteMotion(const EditorAction& action);
+    void DoDeleteToEnd(std::size_t count);
+
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
     Window window_; //光标和当前可见区域
@@ -86,6 +93,8 @@ private:
     bool insert_session_active_{false};
     std::size_t insert_repeat_count_{1};    // 当前 Insert 的 count
     bool insert_from_count_{false};
+
+    RegisterContent unnamed_register_;
 };
 
 } // namespace sjtu

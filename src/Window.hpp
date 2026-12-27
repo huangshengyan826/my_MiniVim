@@ -8,6 +8,7 @@ Window保存光标位置和正文的可见区域,根据Buffer的行数和行长�
 
 #include "Buffer.hpp"
 #include "Types.hpp"
+#include <limits>
 
 
 namespace sjtu {

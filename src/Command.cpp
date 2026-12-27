@@ -11,6 +11,9 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         pending_mark_set_ = false;
         pending_mark_goto_ = false;
         pending_replace_ = false;
+
+        pending_delete_ = false;
+        delete_doubled_ = false;
         return {};
     }
 
@@ -25,25 +28,67 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         return {};
     }
 
+    // 先解析本轮的 count（若正在收集）
+    std::size_t count = 1;
+    bool explicit_count = false;
+    if (collecting_count_) {
+        explicit_count = true;
+        count = 0;
+        for (char c : count_buf_) {
+            std::size_t digit = static_cast<std::size_t>(c - '0');
+            if (count > (COUNT_MAX - digit) / 10) {
+                count = COUNT_MAX;
+            }
+            else {
+                count = count * 10 + digit;
+            }
+        }
+        count_buf_.clear();
+        collecting_count_ = false;
+    }
+
+    if (pending_delete_) {
+        if (key.code_ == KeyCode::Character && key.value_ == 'd') {
+            // dd / [count]dd
+            pending_delete_ = false;
+            EditorAction a = GenerateCommand(ActionKind::Delete);
+            a.count_ = pending_delete_count_ * (explicit_count ? count : 1);
+            if (a.count_ > COUNT_MAX) {
+                a.count_ = COUNT_MAX;
+            }
+
+            a.has_count_ = true;
+            a.operator_count_ = 1;
+            a.motion_count_ = a.count_;
+            a.char_arg_ = 'd'; // 标记 doubled
+            return a;
+        }
+        // 其他 key 作为 motion：把 operator 与 motion 一起返回
+        pending_delete_ = false;
+        EditorAction a;
+
+        std::size_t op_count = pending_delete_count_;
+        pending_delete_count_ = 1;
+        EditorAction m = Feed(key);
+        if (m.kind_ == ActionKind::Move && m.motion_.has_value()) {
+            a.kind_ = ActionKind::Delete;
+            a.motion_ = m.motion_;
+            a.operator_count_ = op_count;
+            a.motion_count_ = m.count_;
+            a.has_count_ = true;
+            a.count_ = op_count * m.count_;
+            if (a.count_ > COUNT_MAX) {
+                a.count_ = COUNT_MAX;
+            }
+            return a;
+        }
+        return {};
+    }
+
     // pending g
     if (pending_g_) {
         pending_g_ = false;
         if (key.code_ == KeyCode::Character) {
-            std::size_t count = 1; bool explicit_count = false;
-            if (collecting_count_) {
-                explicit_count = true; count = 0;
-                for (char c : count_buf_) {
-                    std::size_t digit = static_cast<std::size_t>(c - '0');
-                    if (count > (COUNT_MAX - digit) / 10) {
-                        count = COUNT_MAX;
-                    }
-                    else {
-                        count = count * 10 + digit;
-                    }
-                }
-                count_buf_.clear(); collecting_count_ = false;
-            }
-
             EditorAction a;
             if (key.value_ == 'g') {
                 if (explicit_count) {
@@ -55,18 +100,17 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
                 }
                 return a;
             }
-
             if (key.value_ == 'e') {
-                a = GenerateMotion(Motion::WordEndBackward); a.count_ = count; a.has_count_ = explicit_count;
+                a = GenerateMotion(Motion::WordEndBackward);
+                a.count_ = count; a.has_count_ = explicit_count;
                 return a;
             }
-
             if (key.value_ == 'E') {
-                a = GenerateMotion(Motion::WORDEndBackward); a.count_ = count; a.has_count_ = explicit_count;
+                a = GenerateMotion(Motion::WORDEndBackward);
+                a.count_ = count; a.has_count_ = explicit_count;
                 return a;
             }
         }
-
         return {};
     }
 
@@ -92,39 +136,6 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
             return a;
         }
         return {};
-    }
-
-    // pending_replace_
-        if (pending_replace_) {
-            pending_replace_ = false;
-            std::size_t c = pending_replace_count_;
-            pending_replace_count_ = 1;
-        if (key.code_ == KeyCode::Character && key.value_ >= 0x20 && key.value_ < 0x7F) {
-            EditorAction a = GenerateCommand(ActionKind::ReplaceChar);
-            a.char_arg_ = key.value_;
-            a.count_ = c;
-            a.has_count_ = true;
-            return a;
-        }
-        return {};
-    }
-
-    std::size_t count = 1;
-    bool explicit_count = false;
-    if (collecting_count_) {
-        explicit_count = true;
-        count = 0;
-        for (char c : count_buf_) {
-            std::size_t digit = static_cast<std::size_t>(c - '0');
-            if (count > (COUNT_MAX - digit) / 10) {
-                count = COUNT_MAX;
-            }
-            else {
-                count = count * 10 + digit;
-            }
-        }
-        count_buf_.clear();
-        collecting_count_ = false;
     }
 
     if (key.code_ == KeyCode::Character) {
@@ -193,7 +204,16 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
                 count_buf_.clear();
                 return {};
             }
-            
+
+            case 'd': {
+                pending_delete_ = true;
+                pending_delete_count_ = count;
+                collecting_count_ = false;
+                count_buf_.clear();
+                return {};
+            }
+            case 'D': a = GenerateCommand(ActionKind::DeleteToEnd); break;
+
             default: return {};
         }
         a.count_ = count;
@@ -221,11 +241,16 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
 
 
 EditorAction NormalModeParser::GenerateMotion(Motion motion) {
-    return {ActionKind::Move, motion};
+    EditorAction a;
+    a.kind_ = ActionKind::Move;
+    a.motion_ = motion;
+    return a;
 }
 
 EditorAction NormalModeParser::GenerateCommand(ActionKind kind) {
-    return {kind, std::nullopt};
+    EditorAction a;
+    a.kind_ = kind;
+    return a;
 }
 
 } // namespace sjtu

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <exception>
+#include <vector>
 
 //以下提示均可用于Basic部分的实现,部分函数在Advanced部分中需要修改
 //在该文件中,有些函数我们完整保留了正确的实现,有些函数去掉了一些,其余的完全需要你自己填写
@@ -181,6 +182,13 @@ void Editor::Execute(const EditorAction& action) {
         case ActionKind::JoinLines:
             DoJoinLines(action.count_);
             return;
+
+        case ActionKind::Delete:
+            DoDeleteMotion(action);
+            return;
+        case ActionKind::DeleteToEnd:
+            DoDeleteToEnd(action.count_);
+            return;
     }
 }
 
@@ -347,7 +355,7 @@ bool Editor::SaveBuffer(const std::filesystem::path& path) {
         if (path.empty()){
             buffer_.Save();
         }
-        else{
+        else {
             buffer_.SaveAs(path);
         }
     }
@@ -622,6 +630,217 @@ void Editor::DoJoinLines(std::size_t count) {
     }
     
     window_.SetCursor(buffer_, Position{row, target_col}, false);
+}
+
+void Editor::WriteRegister(const std::string& text, bool linewise) {
+    unnamed_register_.text_ = text;
+    unnamed_register_.linewise_ = linewise;
+    unnamed_register_.empty_ = text.empty();
+}
+
+std::string Editor::RegisterText(bool& linewise) const {
+    linewise = unnamed_register_.linewise_;
+    return unnamed_register_.text_;
+}
+
+Range Editor::ComputeMotionRange(const Motion& motion, std::size_t count, bool& ok) {
+    ok = true;
+    Position start = window_.GetCursor();
+    Range r;
+    r.start_ = start;
+
+    Position saved_cursor = window_.GetCursor();
+    std::size_t saved_curswant = window_.GetCurswant();
+
+    window_.ApplyMotion(buffer_, motion, count);
+    Position end = window_.GetCursor();
+
+    window_.SetCursorKeepCurswant(buffer_, saved_cursor, false);
+    window_.SetCurswant(saved_curswant);
+
+    RangeType type = RangeType::CharacterwiseExclusive;
+    switch (motion) {
+        case Motion::Down:
+        case Motion::Up:
+        case Motion::GotoFirstLine:
+        case Motion::GotoLastLine:
+        case Motion::GotoLine:
+        case Motion::PercentLine:
+            type = RangeType::Linewise;
+            break;
+        case Motion::LineEnd:
+        case Motion::MatchBracket:
+            type = RangeType::CharacterwiseInclusive;
+            break;
+        default:
+            type = RangeType::CharacterwiseExclusive;
+            break;
+    }
+
+    r.type_ = type;
+    if (end.row_ < start.row_ || (end.row_ == start.row_ && end.column_ < start.column_)) {
+        std::swap(r.start_, end);
+    }
+
+    r.end_ = end;
+    r.valid_ = true;
+    return r;
+}
+
+void Editor::DoDeleteMotion(const EditorAction& action) {
+    if (action.char_arg_ == 'd') {
+        std::size_t cnt = action.count_;
+        Position start = window_.GetCursor();
+        std::size_t last_row = std::min(start.row_ + cnt - 1, buffer_.GetLineCount() - 1);
+        std::size_t first_row = start.row_;
+        std::string removed;
+        for (std::size_t r = first_row; r <= last_row; ++r) {
+            removed += buffer_.GetLineAt(r);
+            if (r < last_row) {
+                removed += '\n';
+            }
+        }
+
+        WriteRegister(removed, true);
+        for (std::size_t r = first_row; r <= last_row; ++r) {
+            buffer_.EraseLine(first_row);
+        }
+
+        buffer_.EnsureNonEmpty();
+        std::size_t target_row = std::min(first_row, buffer_.GetLineCount() - 1);
+        const std::string& line = buffer_.GetLineAt(target_row);
+        std::size_t col = 0;
+        while (col < line.size() && line[col] == ' ') {
+            ++col;
+        }
+
+        if (col >= line.size()) {
+            col = line.empty() ? 0 : line.size() - 1;
+        }
+
+        window_.SetCursor(buffer_, Position{target_row, col}, false);
+        return;
+    }
+
+    if (!action.motion_.has_value()) {
+        return;
+    }
+
+    bool ok = false;
+    Range r = ComputeMotionRange(*action.motion_, action.motion_count_, ok);
+    if (!ok) {
+        return;
+    }
+
+    if (r.type_ == RangeType::Linewise) {
+        std::size_t r1 = r.start_.row_;
+        std::size_t r2 = r.end_.row_;
+        std::string removed;
+        for (std::size_t row = r1; row <= r2; ++row) {
+            removed += buffer_.GetLineAt(row);
+            if (row < r2) {
+                removed += '\n';
+            }
+        }
+
+        WriteRegister(removed, true);
+        for (std::size_t row = r1; row <= r2; ++row) {
+            buffer_.EraseLine(r1);
+        }
+
+        buffer_.EnsureNonEmpty();
+        std::size_t target_row = std::min(r1, buffer_.GetLineCount() - 1);
+        const std::string& line = buffer_.GetLineAt(target_row);
+        std::size_t col = 0;
+        while (col < line.size() && line[col] == ' ') {
+            ++col;
+        }
+
+        if (col >= line.size()) {
+            col = line.empty() ? 0 : line.size() - 1;
+        }
+
+        window_.SetCursor(buffer_, Position{target_row, col}, false);
+        return;
+    }
+
+    Position s = r.start_, e = r.end_;
+    bool inclusive = (r.type_ == RangeType::CharacterwiseInclusive);
+    if (!inclusive && s.row_ == e.row_ && s.column_ == e.column_) {
+        return;
+    }
+
+    std::string removed;
+    if (s.row_ == e.row_) {
+        const std::string& line = buffer_.GetLineAt(s.row_);
+        std::size_t end_col = e.column_ + (inclusive ? 1 : 0);
+        if (end_col > line.size()) {
+            end_col = line.size();
+        }
+
+        if (s.column_ <= end_col) {
+            removed = line.substr(s.column_, end_col - s.column_);
+        }
+
+        buffer_.EraseRange(Position{s.row_, s.column_}, Position{s.row_, end_col});
+    }
+    else {
+        removed += buffer_.GetLineAt(s.row_).substr(s.column_);
+        removed += '\n';
+        for (std::size_t row = s.row_ + 1; row < e.row_; ++row) {
+            removed += buffer_.GetLineAt(row);
+            removed += '\n';
+        }
+
+        std::size_t end_col = e.column_ + (inclusive ? 1 : 0);
+        if (end_col > buffer_.GetLineAt(e.row_).size()) {
+            end_col = buffer_.GetLineAt(e.row_).size();
+        }
+
+        removed += buffer_.GetLineAt(e.row_).substr(0, end_col);
+        buffer_.EraseRange(Position{s.row_, s.column_}, Position{e.row_, end_col});
+    }
+
+    WriteRegister(removed, false);
+
+    buffer_.EnsureNonEmpty();
+    std::size_t row = std::min(s.row_, buffer_.GetLineCount() - 1);
+    const std::string& line = buffer_.GetLineAt(row);
+    std::size_t col = std::min(s.column_, line.empty() ? 0 : line.size() - 1);
+    window_.SetCursor(buffer_, Position{row, col}, false);
+}
+
+void Editor::DoDeleteToEnd(std::size_t count) {
+    Position start = window_.GetCursor();
+    std::size_t last_row = std::min(start.row_ + count - 1, buffer_.GetLineCount() - 1);
+    std::string removed;
+    const std::string& first = buffer_.GetLineAt(start.row_);
+    removed += first.substr(start.column_);
+    if (last_row > start.row_) {
+        removed += '\n';
+        for (std::size_t r = start.row_ + 1; r <= last_row; ++r) {
+            removed += buffer_.GetLineAt(r);
+            if (r < last_row) {
+                removed += '\n';
+            }
+        }
+    }
+
+    WriteRegister(removed, false);
+
+    buffer_.EraseRange(Position{start.row_, start.column_}, Position{start.row_, first.size()});
+    for (std::size_t r = start.row_ + 1; r <= last_row && start.row_ + 1 < buffer_.GetLineCount(); ++r) {
+        buffer_.EraseLine(start.row_ + 1);
+    }
+
+    buffer_.EnsureNonEmpty();
+    const std::string& line = buffer_.GetLineAt(start.row_);
+    std::size_t col = (start.column_ >= line.size() && !line.empty()) ? line.size() - 1 : start.column_;
+    if (line.empty()) {
+        col = 0;
+    }
+    
+    window_.SetCursor(buffer_, Position{start.row_, col}, false);
 }
 
 } // namespace sjtu

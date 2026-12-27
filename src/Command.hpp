@@ -37,6 +37,9 @@ enum class ActionKind {
     ReplaceChar,          // r{char}
     ToggleCase,           // ~
     JoinLines,            // J
+
+    Delete,        // d / dd
+    DeleteToEnd,   // D
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
@@ -53,6 +56,9 @@ struct EditorAction {
     bool is_explicit_count_{false};
     std::string search_arg_{};   // / ? 的输入串
     bool search_forward_{true};
+
+    std::size_t operator_count_{1};   // operator 前的 count
+    std::size_t motion_count_{1};     // motion 前的 count（解析后）
 };
 
 
@@ -81,6 +87,10 @@ private:
 
     bool pending_replace_{false}; // r 等待一个字符
     std::size_t pending_replace_count_{1};
+
+    bool pending_delete_{false};
+    std::size_t pending_delete_count_{1};
+    bool delete_doubled_{false}; // 第二次 d
 };
 
 } // namespace sjtu

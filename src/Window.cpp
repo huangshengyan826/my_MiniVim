@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <vector>
 
 namespace sjtu {
 
@@ -160,6 +161,13 @@ void Window::SetCursor(const Buffer& buffer, Position position, bool allow_line_
     EnsureCursorVisible(buffer);
 }
 
+void Window::SetCursorKeepCurswant(const Buffer& buffer, Position position, bool allow_line_end) {
+    cursor_.row_ = std::min(position.row_, buffer.GetLineCount() - 1);
+    std::size_t line_length = buffer.GetLineAt(cursor_.row_).size();
+    std::size_t max_column = allow_line_end ? line_length : (line_length == 0 ? 0 : line_length - 1);
+    cursor_.column_ = std::min(position.column_, max_column);
+    EnsureCursorVisible(buffer);
+}
 
 void Window::MoveLeft(const Buffer& buffer, std::size_t count) {
     std::size_t old_col = cursor_.column_;
