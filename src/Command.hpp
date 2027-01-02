@@ -53,6 +53,12 @@ enum class ActionKind {
     Outdent,
     IndentLine,
     OutdentLine,
+
+    SetRegister,   // "x 之后记录下次寄存器名
+    StartRecord,   // q{reg}
+    StopRecord,    // q（录制中）
+    ExecuteMacro,  // @{reg}
+    ExecuteLastMacro, // Q
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
@@ -82,6 +88,7 @@ public:
 //把用户传入的新的key喂给parser,从parser生成当前的EditorAction,稍后转给Editor执行
 //这是核心接口,适合扩展和沿用
     EditorAction Feed(KeyEvent key);
+    void ResetPending();
 
 private:
 //两个辅助函数,从motion/actionkind直接生成对应editoraction,只对某些简单的情形生效.比如h,我们可以根据motion直接得到editoraction为{ActionKind::Move, Motion::h};
@@ -114,6 +121,11 @@ private:
     bool pending_outdent_{false};
     std::size_t pending_indent_count_{1};
     std::size_t pending_outdent_count_{1};
+
+    bool pending_register_{false};
+    bool pending_record_{false};
+    bool pending_macro_{false};
+    std::size_t pending_macro_count_{1};
 };
 
 } // namespace sjtu

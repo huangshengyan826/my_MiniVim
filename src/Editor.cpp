@@ -222,6 +222,24 @@ void Editor::Execute(const EditorAction& action) {
         case ActionKind::OutdentLine:
             DoIndentLine(action.count_, false);
             return;
+
+        case ActionKind::SetRegister:
+            DoSetRegister(action.char_arg_);
+            return;
+        case ActionKind::StartRecord:
+            DoStartRecord(action.char_arg_);
+            return;
+        case ActionKind::StopRecord:
+            DoStopRecord();
+            return;
+        case ActionKind::ExecuteMacro:
+            DoExecuteMacro(action.char_arg_, action.count_);
+            return;
+        case ActionKind::ExecuteLastMacro:
+            if (last_recorded_register_ != 0) {
+                DoExecuteMacro(last_recorded_register_, action.count_);
+            }
+            return;
     }
 }
 
@@ -1258,6 +1276,70 @@ void Editor::DoIndentMotion(const EditorAction& action, bool right) {
         return;
     }
     ApplyIndentRows(r1, r2, right);
+}
+
+void Editor::DoSetRegister(char reg) {
+    if (reg >= 'a' && reg <= 'z') {
+        active_register_ = reg;
+    }
+    else {
+        active_register_ = 0;
+    }
+}
+
+void Editor::DoStartRecord(char reg) {
+    if (reg < 'a' || reg > 'z') {
+        return;
+    }
+    recording_ = true;
+    recording_register_ = reg;
+    current_record_.clear();
+}
+
+void Editor::DoStopRecord() {
+    if (!recording_) {
+        return;
+    }
+
+    recording_ = false;
+    if (recording_register_ >= 'a' && recording_register_ <= 'z') {
+        macros_[recording_register_ - 'a'] = current_record_;
+        last_recorded_register_ = recording_register_;
+    }
+    current_record_.clear();
+    recording_register_ = 0;
+}
+
+void Editor::DoExecuteMacro(char reg, std::size_t count) {
+    if (reg < 'a' || reg > 'z') {
+        return;
+    }
+    if (macro_depth_ > 64) {
+        return;
+    }
+    std::vector<KeyEvent> seq = macros_[reg - 'a'];
+    if (seq.empty()) {
+        return;
+    }
+
+    std::size_t cnt = std::max<std::size_t>(1, count);
+    ++macro_depth_;
+    bool prev_replay = in_macro_replay_;
+    in_macro_replay_ = true;
+
+    for (std::size_t i = 0; i < cnt; ++i) {
+        for (KeyEvent key : seq) {
+            ProcessKey(key);
+            if (!running_) {
+                break;
+            }
+        }
+        if (!running_) {
+            break;
+        }
+    }
+    in_macro_replay_ = prev_replay;
+    --macro_depth_;
 }
 
 } // namespace sjtu

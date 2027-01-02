@@ -10,6 +10,7 @@ Editor负责协调各个模块,保存当前模式,并根据输入调用Buffer和
 #include <string>
 #include <map>
 #include <vector>
+#include <array>
 
 #include "Buffer.hpp"
 #include "Command.hpp"
@@ -81,6 +82,14 @@ private:
     void DoIndentLine(std::size_t count, bool right);
     void ApplyIndentRows(std::size_t row_begin, std::size_t row_end, bool right);
 
+    void DoSetRegister(char reg);
+    void DoStartRecord(char reg);
+    void DoStopRecord();
+    void DoExecuteMacro(char reg, std::size_t count);
+    RegisterContent* ActiveRegister();
+    void StartMacroRecordingIfNeeded(KeyEvent key);
+    void FinishKeyProcess();
+
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
     Window window_; //光标和当前可见区域
@@ -106,6 +115,16 @@ private:
     bool insert_from_count_{false};
 
     RegisterContent unnamed_register_;
+
+    std::array<RegisterContent, 26> named_registers_{};
+    std::array<std::vector<KeyEvent>, 26> macros_{};
+    char active_register_{0}; // 0 表示 unnamed；'a'-'z' 指定寄存器
+    bool recording_{false};
+    char recording_register_{0};
+    std::vector<KeyEvent> current_record_;
+    char last_recorded_register_{0};
+    int macro_depth_{0};
+    bool in_macro_replay_{false};
 };
 
 } // namespace sjtu

@@ -2,26 +2,25 @@
 
 namespace sjtu {
 
+void NormalModeParser::ResetPending() {
+    count_buf_.clear();
+    collecting_count_ = false;
+    pending_g_ = false;
+    pending_mark_set_ = false;
+    pending_mark_goto_ = false;
+    pending_percent_ = false;
+    pending_replace_ = false;
+    pending_delete_ = false;
+    pending_change_ = false;
+    pending_yank_ = false;
+    pending_indent_ = false;
+    pending_outdent_ = false;
+    pending_register_ = false;
+    pending_record_ = false;
+    pending_macro_ = false;
+}
+
 EditorAction NormalModeParser::Feed(KeyEvent key) {
-    //根据传入的key生成Action,在Basic部分中你应该直接调用GenerateMotion
-    if (key.code_ == KeyCode::Escape) {
-        count_buf_.clear();
-        collecting_count_ = false;
-        pending_g_ = false;
-        pending_mark_set_ = false;
-        pending_mark_goto_ = false;
-        pending_replace_ = false;
-
-        pending_delete_ = false;
-        pending_change_ = false;
-
-        pending_yank_ = false;
-
-        pending_indent_ = false;
-        pending_outdent_ = false;
-        return {};
-    }
-
     // 数字前缀
     if (key.code_ == KeyCode::Character && key.value_ >= '1' && key.value_ <= '9') {
         count_buf_.push_back(key.value_);
@@ -445,7 +444,22 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
                 count_buf_.clear();
                 return {};
             }
-            
+
+            case '"': pending_register_ = true; return {};
+            case 'q': pending_record_ = true; return {};
+            case '@': {
+                pending_macro_ = true;
+                pending_macro_count_ = count;
+                collecting_count_ = false;
+                count_buf_.clear();
+                return {};
+            }
+            case 'Q':
+                a = GenerateCommand(ActionKind::ExecuteLastMacro);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+                
             default: return {};
         }
         a.count_ = count;
