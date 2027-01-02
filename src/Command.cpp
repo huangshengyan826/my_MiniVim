@@ -14,6 +14,11 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
 
         pending_delete_ = false;
         pending_change_ = false;
+
+        pending_yank_ = false;
+
+        pending_indent_ = false;
+        pending_outdent_ = false;
         return {};
     }
 
@@ -144,6 +149,122 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
                 Position cur = Position{};
                 a.char_arg_ = (m.motion_ == Motion::WordForward) ? 'w' : 'W';
             }
+            return a;
+        }
+        return {};
+    }
+
+    // pending yank
+    if (pending_yank_) {
+        std::size_t op_count = pending_yank_count_;
+        pending_yank_ = false;
+        pending_yank_count_ = 1;
+        if (key.code_ == KeyCode::Character && key.value_ == 'y') {
+            EditorAction a = GenerateCommand(ActionKind::YankLine);
+            std::size_t combined = op_count;
+            if (explicit_count) {
+                if (op_count > COUNT_MAX / count) {
+                    combined = COUNT_MAX;
+                }
+                else {
+                    combined = op_count * count;
+                }
+            }
+            a.count_ = combined;
+            a.has_count_ = true;
+            return a;
+        }
+
+        EditorAction m = Feed(key);
+        if (m.kind_ == ActionKind::Move && m.motion_.has_value()) {
+            EditorAction a = GenerateCommand(ActionKind::Yank);
+            a.motion_ = m.motion_;
+            a.operator_count_ = op_count;
+            a.motion_count_ = m.count_;
+            if (m.has_count_ && op_count > COUNT_MAX / m.count_) {
+                a.count_ = COUNT_MAX;
+            }
+            else {
+                a.count_ = op_count * m.count_;
+            }
+            a.has_count_ = true;
+            return a;
+        }
+        return {};
+    }
+
+    // pending indent
+    if (pending_indent_) {
+        std::size_t op_count = pending_indent_count_;
+        pending_indent_ = false;
+        pending_indent_count_ = 1;
+        if (key.code_ == KeyCode::Character && key.value_ == '>') {
+            EditorAction a = GenerateCommand(ActionKind::IndentLine);
+            std::size_t combined = op_count;
+
+            if (explicit_count) {
+                if (op_count > COUNT_MAX / count) {
+                    combined = COUNT_MAX;
+                }
+                else {
+                    combined = op_count * count;
+                }
+            }
+            a.count_ = combined;
+            a.has_count_ = true;
+            return a;
+        }
+        EditorAction m = Feed(key);
+        if (m.kind_ == ActionKind::Move && m.motion_.has_value()) {
+            EditorAction a = GenerateCommand(ActionKind::Indent);
+            a.motion_ = m.motion_;
+            a.operator_count_ = op_count;
+            a.motion_count_ = m.count_;
+            if (m.has_count_ && op_count > COUNT_MAX / m.count_) {
+                a.count_ = COUNT_MAX;
+            }
+            else {
+                a.count_ = op_count * m.count_;
+            }
+            a.has_count_ = true;
+            return a;
+        }
+        return {};
+    }
+
+    // pending outdent
+    if (pending_outdent_) {
+        std::size_t op_count = pending_outdent_count_;
+        pending_outdent_ = false;
+        pending_outdent_count_ = 1;
+        if (key.code_ == KeyCode::Character && key.value_ == '<') {
+            EditorAction a = GenerateCommand(ActionKind::OutdentLine);
+            std::size_t combined = op_count;
+            if (explicit_count) {
+                if (op_count > COUNT_MAX / count) {
+                    combined = COUNT_MAX;
+                }
+                else {
+                    combined = op_count * count;
+                }
+            }
+            a.count_ = combined;
+            a.has_count_ = true;
+            return a;
+        }
+        EditorAction m = Feed(key);
+        if (m.kind_ == ActionKind::Move && m.motion_.has_value()) {
+            EditorAction a = GenerateCommand(ActionKind::Outdent);
+            a.motion_ = m.motion_;
+            a.operator_count_ = op_count;
+            a.motion_count_ = m.count_;
+            if (m.has_count_ && op_count > COUNT_MAX / m.count_) {
+                a.count_ = COUNT_MAX;
+            }
+            else {
+                a.count_ = op_count * m.count_;
+            }
+            a.has_count_ = true;
             return a;
         }
         return {};
@@ -287,6 +408,44 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
             }
             case 'C': a = GenerateCommand(ActionKind::ChangeToEnd); break;
 
+            case 'y': {
+                pending_yank_ = true;
+                pending_yank_count_ = count;
+                collecting_count_ = false;
+                count_buf_.clear();
+                return {};
+            }
+            case 'Y':
+                a = GenerateCommand(ActionKind::YankLine);
+                a.count_ = count;
+                a.has_count_ = true;
+                return a;
+            case 'p':
+                a = GenerateCommand(ActionKind::Put);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+            case 'P':
+                a = GenerateCommand(ActionKind::PutBefore);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+
+            case '>': {
+                pending_indent_ = true;
+                pending_indent_count_ = count;
+                collecting_count_ = false;
+                count_buf_.clear();
+                return {};
+            }
+            case '<': {
+                pending_outdent_ = true;
+                pending_outdent_count_ = count;
+                collecting_count_ = false;
+                count_buf_.clear();
+                return {};
+            }
+            
             default: return {};
         }
         a.count_ = count;

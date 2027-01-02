@@ -73,6 +73,14 @@ private:
     void DoChangeMotion(const EditorAction& action);
     void DoChangeToEnd(std::size_t count);
 
+    void DoYankMotion(const EditorAction& action);
+    void DoYankLine(std::size_t count);
+    void DoPut(std::size_t count, bool before);
+
+    void DoIndentMotion(const EditorAction& action, bool right);
+    void DoIndentLine(std::size_t count, bool right);
+    void ApplyIndentRows(std::size_t row_begin, std::size_t row_end, bool right);
+
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
     Window window_; //光标和当前可见区域

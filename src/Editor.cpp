@@ -196,6 +196,32 @@ void Editor::Execute(const EditorAction& action) {
         case ActionKind::ChangeToEnd:
             DoChangeToEnd(action.count_);
             return;
+        
+        case ActionKind::Yank:
+            DoYankMotion(action);
+            return;
+        case ActionKind::YankLine:
+            DoYankLine(action.count_);
+            return;
+        case ActionKind::Put:
+            DoPut(action.count_, false);
+            return;
+        case ActionKind::PutBefore:
+            DoPut(action.count_, true);
+            return;
+
+        case ActionKind::Indent:
+            DoIndentMotion(action, true);
+            return;
+        case ActionKind::Outdent:
+            DoIndentMotion(action, false);
+            return;
+        case ActionKind::IndentLine:
+            DoIndentLine(action.count_, true);
+            return;
+        case ActionKind::OutdentLine:
+            DoIndentLine(action.count_, false);
+            return;
     }
 }
 
@@ -990,6 +1016,248 @@ void Editor::DoChangeToEnd(std::size_t count) {
     buffer_.EnsureNonEmpty();
     std::size_t col = std::min(start.column_, buffer_.GetLineAt(start.row_).size());
     EnterInsert(Position{start.row_, col});
+}
+
+void Editor::DoYankMotion(const EditorAction& action) {
+    if (!action.motion_.has_value()) {
+        return;
+    }
+    bool ok = false;
+    Position saved_cursor = window_.GetCursor();
+    std::size_t saved_curswant = window_.GetCurswant();
+    Range r = ComputeMotionRange(*action.motion_, action.motion_count_, ok);
+    if (!ok) {
+        return;
+    }
+
+    if (r.type_ == RangeType::Linewise) {
+        std::size_t r1 = r.start_.row_;
+        std::size_t r2 = r.end_.row_;
+        std::string text;
+        for (std::size_t row = r1; row <= r2; ++row) {
+            text += buffer_.GetLineAt(row);
+            if (row < r2) {
+                text += '\n';
+            }
+        }
+        WriteRegister(text, true);
+
+        if (r.start_.row_ < saved_cursor.row_) {
+            window_.SetCursor(buffer_, r.start_, false);
+        }
+        else {
+            window_.SetCursor(buffer_, saved_cursor, false);
+        }
+        window_.SetCurswant(saved_curswant);
+        return;
+    }
+
+    Position s = r.start_, e = r.end_;
+    bool inclusive = (r.type_ == RangeType::CharacterwiseInclusive);
+    std::string text;
+    if (s.row_ == e.row_) {
+        const std::string& line = buffer_.GetLineAt(s.row_);
+        std::size_t end_col = e.column_ + (inclusive ? 1 : 0);
+        if (end_col > line.size()) {
+            end_col = line.size();
+        }
+        if (s.column_ <= end_col) {
+            text = line.substr(s.column_, end_col - s.column_);
+        }
+    }
+    else {
+        text += buffer_.GetLineAt(s.row_).substr(s.column_);
+        text += '\n';
+        for (std::size_t row = s.row_ + 1; row < e.row_; ++row) {
+            text += buffer_.GetLineAt(row);
+            text += '\n';
+        }
+        std::size_t end_col = e.column_ + (inclusive ? 1 : 0);
+        if (end_col > buffer_.GetLineAt(e.row_).size()) {
+            end_col = buffer_.GetLineAt(e.row_).size();
+        }
+
+        text += buffer_.GetLineAt(e.row_).substr(0, end_col);
+    }
+    WriteRegister(text, false);
+    window_.SetCursor(buffer_, s, false);
+}
+
+void Editor::DoYankLine(std::size_t count) {
+    Position start = window_.GetCursor();
+    std::size_t cnt = std::max<std::size_t>(1, count);
+    std::size_t last_row = std::min(start.row_ + cnt - 1, buffer_.GetLineCount() - 1);
+    std::string text;
+    for (std::size_t row = start.row_; row <= last_row; ++row) {
+        text += buffer_.GetLineAt(row);
+        if (row < last_row) {
+            text += '\n';
+        }
+    }
+    WriteRegister(text, true);
+}
+
+void Editor::DoPut(std::size_t count, bool before) {
+    if (unnamed_register_.empty_) {
+        return;
+    }
+    std::size_t cnt = std::max<std::size_t>(1, count);
+    std::string text = unnamed_register_.text_;
+    bool linewise = unnamed_register_.linewise_;
+    Position cur = window_.GetCursor();
+
+    if (linewise) {
+        std::string block;
+        for (std::size_t i = 0; i < cnt; ++i) {
+            if (i > 0) {
+                block += '\n';
+            }
+            block += text;
+        }
+
+        std::vector<std::string> lines;
+        std::size_t pos = 0;
+        while (true) {
+            auto nl = block.find('\n', pos);
+            if (nl == std::string::npos) {
+                lines.push_back(block.substr(pos));
+                break;
+            }
+            lines.push_back(block.substr(pos, nl - pos));
+            pos = nl + 1;
+        }
+
+        std::size_t insert_row = before ? cur.row_ : cur.row_ + 1;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            buffer_.InsertLine(insert_row + i, lines[i]);
+        }
+
+        std::size_t target_row = insert_row;
+        const std::string& line = buffer_.GetLineAt(target_row);
+        std::size_t col = 0;
+        while (col < line.size() && line[col] == ' ') {
+            ++col;
+        }
+        if (col >= line.size()) {
+            col = line.empty() ? 0 : line.size() - 1;
+        }
+
+        window_.SetCursor(buffer_, Position{target_row, col}, false);
+        return;
+    }
+
+    // characterwise
+    std::string block;
+    for (std::size_t i = 0; i < cnt; ++i) {
+        block += text;
+    }
+
+    const std::string& line = buffer_.GetLineAt(cur.row_);
+    std::size_t insert_col = before ? cur.column_ : (line.empty() ? 0 : cur.column_ + 1);
+    if (insert_col > line.size()) {
+        insert_col = line.size();
+    }
+
+    std::size_t row = cur.row_;
+    std::size_t col = insert_col;
+    std::size_t last_inserted_row = row;
+    std::size_t last_inserted_col = col;
+    for (char ch : block) {
+        if (ch == '\n') {
+            buffer_.SplitLine(row, col);
+            ++row;
+            col = 0;
+        }
+        else {
+            buffer_.InsertCharacter(row, col, ch);
+            ++col;
+            last_inserted_row = row;
+            last_inserted_col = col;
+        }
+    }
+
+    std::size_t target_row = last_inserted_row;
+    const std::string& tl = buffer_.GetLineAt(target_row);
+    std::size_t target_col = (last_inserted_col > 0) ? last_inserted_col - 1 : 0;
+    if (target_col >= tl.size()) {
+        target_col = tl.empty() ? 0 : tl.size() - 1;
+    }
+
+    window_.SetCursor(buffer_, Position{target_row, target_col}, false);
+}
+
+void Editor::ApplyIndentRows(std::size_t row_begin, std::size_t row_end, bool right) {
+    if (row_begin > row_end) {
+        std::swap(row_begin, row_end);
+    }
+    for (std::size_t r = row_begin; r <= row_end && r < buffer_.GetLineCount(); ++r) {
+        std::string line = buffer_.GetLineAt(r);
+        if (line.empty()) {
+            continue;
+        }
+
+        std::size_t w = 0;
+        while (w < line.size() && line[w] == ' ') {
+            ++w;
+        }
+        
+        std::string rest = line.substr(w);
+        std::size_t new_w = right ? (w + 4) : (w >= 4 ? w - 4 : 0);
+        std::string newline(new_w, ' ');
+        newline += rest;
+        buffer_.SetLine(r, newline);
+    }
+
+    std::size_t r = row_begin;
+    const std::string& line = buffer_.GetLineAt(r);
+    std::size_t col = 0;
+    while (col < line.size() && line[col] == ' ') {
+        ++col;
+    }
+    if (col >= line.size()) {
+        col = line.empty() ? 0 : line.size() - 1;
+    }
+
+    window_.SetCursor(buffer_, Position{r, col}, false);
+}
+
+void Editor::DoIndentLine(std::size_t count, bool right) {
+    Position p = window_.GetCursor();
+    std::size_t cnt = std::max<std::size_t>(1, count);
+    std::size_t last_row = std::min(p.row_ + cnt - 1, buffer_.GetLineCount() - 1);
+    ApplyIndentRows(p.row_, last_row, right);
+}
+
+void Editor::DoIndentMotion(const EditorAction& action, bool right) {
+    if (!action.motion_.has_value()) {
+        return;
+    }
+    bool ok = false;
+    Range r = ComputeMotionRange(*action.motion_, action.motion_count_, ok);
+    if (!ok) {
+        return;
+    }
+
+    std::size_t r1 = r.start_.row_;
+    std::size_t r2 = r.end_.row_;
+
+    if (r.type_ == RangeType::CharacterwiseExclusive &&
+        r.end_.row_ > r.start_.row_ && r.end_.column_ == 0) {
+        if (r2 == 0) {
+            return;
+        }
+        --r2;
+    }
+
+    if (r.type_ != RangeType::Linewise &&
+        r.start_.row_ == r.end_.row_ && r.start_.column_ == r.end_.column_) {
+        return;
+    }
+
+    if (r1 > r2) {
+        return;
+    }
+    ApplyIndentRows(r1, r2, right);
 }
 
 } // namespace sjtu
