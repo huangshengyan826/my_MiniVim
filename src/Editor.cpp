@@ -240,8 +240,21 @@ void Editor::Execute(const EditorAction& action) {
                 DoExecuteMacro(last_recorded_register_, action.count_);
             }
             return;
+
+        case ActionKind::Undo:
+            DoUndo(action.count_);
+            return;
+        case ActionKind::Redo:
+            DoRedo(action.count_);
+            return;
+        case ActionKind::UndoLine:
+            DoUndoLine();
+            return;
     }
 }
+
+
+// ===== Insert =====
 
 //Insert模式下Editor对于KeyEvent的处理.
 void Editor::HandleInsert(KeyEvent key) {
@@ -326,6 +339,7 @@ void Editor::LeaveInsert() {
 }
 
 
+// ===== CommandLine =====
 
 void Editor::HandleCommandLine(KeyEvent key) {
     //命令内容保存在command_中,不修改Buffer
@@ -414,6 +428,9 @@ bool Editor::SaveBuffer(const std::filesystem::path& path) {
     message_ = "\"" + buffer_.GetDisplayName() + "\"saved" + std::to_string(buffer_.GetLineCount()) + "L written";
     return true;
 }
+
+
+// ===== Search =====
 
 void Editor::HandleSearchInput(KeyEvent key) {
     if (key.code_ == KeyCode::Escape) {
@@ -537,6 +554,9 @@ void Editor::DoSearch(const std::string& pattern, bool forward, std::size_t coun
     window_.SetCursor(buffer_, target, false);
     window_.SetCurswant(BufferColumnToRenderColumn(buffer_.GetLineAt(target.row_), target.column_));
 }
+
+
+// ===== edits (all with undo snapshot) =====
 
 void Editor::OpenLine(bool below) {
     Position p = window_.GetCursor();
