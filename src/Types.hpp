@@ -85,6 +85,12 @@ struct RegisterContent {
     bool empty_{true};
 };
 
+// 行号选项
+struct DisplayOptions {
+    bool number_{false};
+    bool relativenumber_{false};
+};
+
 } // namespace sjtu
 
 #endif // MINIVIM_TYPES_HPP

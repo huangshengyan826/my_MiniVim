@@ -11,6 +11,7 @@ Renderer把Buffer中的内容、Window中的可见区域和Editor的状态拼成
 #include "Window.hpp"
 
 #include <string>
+#include <vector>
 
 namespace sjtu {
 
@@ -19,6 +20,13 @@ struct RenderState {
     Mode mode_{Mode::Normal};
     std::string command_;
     std::string message_;
+
+    bool visual_active_{false};
+    Position visual_anchor_{};
+    Position visual_cursor_{};
+    bool visual_linewise_{false};
+
+    DisplayOptions display_;
 };
 
 class Renderer {
@@ -29,6 +37,9 @@ public:
 private:
     //将一行内容展开为可显示的字符,主要处理Tab的宽度
     static std::string ExpandForDisplay(std::string_view line); 
+
+    static std::size_t ComputeNumberWidth(const Buffer& buffer, const Viewport& viewport, const DisplayOptions& opts, std::size_t cursor_row);
+    static std::string FormatLineNumber(std::size_t row, std::size_t cursor_row, const DisplayOptions& opts, std::size_t width);
 };
 
 } // namespace sjtu

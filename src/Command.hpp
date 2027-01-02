@@ -63,6 +63,27 @@ enum class ActionKind {
     Undo,
     Redo,
     UndoLine,
+
+    Repeat,
+
+    EnterVisual,
+    EnterVisualLine,
+    VisualDelete,
+    VisualChange,
+    VisualYank,
+    VisualToggleCase,
+    VisualIndent,
+    VisualOutdent,
+
+    TextObject,
+
+    ScrollTop,
+    ScrollCenter,
+    ScrollBottom,
+    ScrollLinesUp,
+    ScrollLinesDown,
+    ScrollHalfUp,
+    ScrollHalfDown,
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
@@ -82,6 +103,10 @@ struct EditorAction {
 
     std::size_t operator_count_{1};   // operator 前的 count
     std::size_t motion_count_{1};     // motion 前的 count（解析后）
+
+    // P8: 文本对象标识，用两个字符表示
+    char textobj_kind_{0}; // 'i' or 'a'
+    char textobj_delim_{0}; // 'w','W','s','p','(',')','[',']','{','}','<','>','"','\'','`'
 };
 
 
@@ -130,6 +155,13 @@ private:
     bool pending_record_{false};
     bool pending_macro_{false};
     std::size_t pending_macro_count_{1};
+
+    bool pending_visual_operator_{false};
+    ActionKind pending_visual_kind_{ActionKind::None};
+    bool pending_textobj_{false};
+    char pending_textobj_kind_{0};
+
+    bool pending_z_{false};
 };
 
 } // namespace sjtu

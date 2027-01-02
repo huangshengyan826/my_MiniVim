@@ -19,11 +19,8 @@ public:
     static constexpr std::size_t CURSWANT_MAX = static_cast<std::size_t>(-1);
 
     void Resize(ScreenSize terminal_size);
-
     void ApplyMotion(const Buffer& buffer, Motion motion);
-
     void ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count);
-
     void EnsureCursorVisible(const Buffer& buffer);
 
     //allow_line_end为true时允许停在最后一个字符之后,供插入模式使用
@@ -38,6 +35,13 @@ public:
 
     // P1: 设置光标并显式指定 curswant 策略
     void SetCursorKeepCurswant(const Buffer& buffer, Position position, bool allow_line_end);
+
+    // 窗口滚动
+    void ScrollLines(const Buffer& buffer, long delta);      // <C-e>/<C-y>
+    void ScrollHalfScreen(const Buffer& buffer, long delta); // <C-d>/<C-u>
+    void AlignTop(const Buffer& buffer);                     // zt
+    void AlignCenter(const Buffer& buffer);                  // zz
+    void AlignBottom(const Buffer& buffer);                  // zb
 
 private:
     void MoveLeft(const Buffer& buffer, size_t count);

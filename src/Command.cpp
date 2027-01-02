@@ -18,6 +18,10 @@ void NormalModeParser::ResetPending() {
     pending_register_ = false;
     pending_record_ = false;
     pending_macro_ = false;
+
+    pending_visual_operator_ = false;
+    pending_textobj_ = false;
+    pending_z_ = false;
 }
 
 EditorAction NormalModeParser::Feed(KeyEvent key) {
@@ -322,6 +326,31 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         return {};
     }
 
+    // pending text object
+    if (pending_textobj_) {
+        pending_textobj_ = false;
+        if (key.code_ == KeyCode::Character) {
+            EditorAction a = GenerateCommand(ActionKind::TextObject);
+            a.textobj_kind_ = pending_textobj_kind_;
+            a.textobj_delim_ = key.value_;
+            a.count_ = count; a.has_count_ = explicit_count;
+            return a;
+        }
+        return {};
+    }
+
+    // pending visual operator (d/c/y/~/< >)
+    if (pending_visual_operator_) {
+        pending_visual_operator_ = false;
+        if (key.code_ == KeyCode::Character) {
+            if (key.value_ == 'i' || key.value_ == 'a') {
+                pending_textobj_ = true; pending_textobj_kind_ = key.value_;
+                return {};
+            }
+        }
+        return {};
+    }
+
     if (key.code_ == KeyCode::Character) {
         auto value = key.value_;
         EditorAction a;
@@ -471,6 +500,23 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
                 a.has_count_ = explicit_count;
                 return a;
             
+            case '.':
+                a = GenerateCommand(ActionKind::Repeat);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+
+            case 'v':
+                a = GenerateCommand(ActionKind::EnterVisual);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+            case 'V':
+                a = GenerateCommand(ActionKind::EnterVisualLine);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+
             default: return {};
         }
         a.count_ = count;

@@ -39,6 +39,14 @@ struct LineSnapshot {
     std::size_t col_{0};
 };
 
+struct RepeatRecord {
+    bool valid_{false};
+    ActionKind kind_{ActionKind::None};
+    std::optional<Motion> motion_{};
+    std::size_t count_{1};
+    char char_arg_{0};
+};
+
 
 class Editor {
 
@@ -116,6 +124,27 @@ private:
     std::vector<std::string> CurrentLines() const;
     void ApplyLines(const std::vector<std::string>& lines);
 
+    void RecordRepeat(const EditorAction& action);
+    void DoRepeat(std::size_t count);
+
+    // Visual
+    void HandleVisualKey(KeyEvent key);
+    void EnterVisualMode(bool linewise, std::size_t count);
+    void LeaveVisualMode();
+    Range GetVisualRange();
+    void VisualDelete();
+    void VisualChange();
+    void VisualYank();
+    void VisualToggleCase();
+    void VisualIndent(bool right);
+
+    // 文本对象
+    Range ComputeTextObjectRange(char kind, char delim, std::size_t count, bool& ok);
+
+    // 文件操作辅助
+    bool IsModified() const { return buffer_.IsModified(); }
+    void ExecuteEdit(const std::string& arg, bool force);
+
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
     Window window_; //光标和当前可见区域
@@ -127,24 +156,26 @@ private:
     std::string message_; //底部的提示或错误信息
     bool running_{true}; //设为false后结束主循环
     
+
     bool in_search_input_{false};
     bool search_forward_{true};
-    std::string search_pattern_;       // 当前输入
-    std::string last_search_pattern_;  // 上次提交的
+    std::string search_pattern_;
+    std::string last_search_pattern_;
     bool last_search_forward_{true};
     bool has_last_search_{false};
-    std::map<char, Position> marks_;   // a-z 局部标记
+    std::map<char, Position> marks_;
 
-    bool insert_session_modified_{false};   // 本次 Insert session 是否实际改了文本
+
+    bool insert_session_modified_{false};
     bool insert_session_active_{false};
-    std::size_t insert_repeat_count_{1};    // 当前 Insert 的 count
-    bool insert_from_count_{false};
+
 
     RegisterContent unnamed_register_;
 
+
     std::array<RegisterContent, 26> named_registers_{};
     std::array<std::vector<KeyEvent>, 26> macros_{};
-    char active_register_{0}; // 0 表示 unnamed；'a'-'z' 指定寄存器
+    char active_register_{0};
     bool recording_{false};
     char recording_register_{0};
     std::vector<KeyEvent> current_record_;
@@ -152,14 +183,29 @@ private:
     int macro_depth_{0};
     bool in_macro_replay_{false};
 
+
     std::vector<UndoNode> undo_stack_;
-    std::size_t undo_index_{0};      // 已应用的修改数（redo 栈 = [undo_index_, size)）
+    std::size_t undo_index_{0};
     std::vector<std::string> pending_before_lines_;
     Position pending_before_cursor_{};
     bool pending_modification_{false};
     Position pending_restore_cursor_{};
     LineSnapshot line_snapshot_;
     bool applying_history_{false};
+
+
+    RepeatRecord repeat_record_;
+
+
+    Position visual_anchor_{};
+    bool visual_linewise_{false};
+    Mode visual_previous_mode_{Mode::Normal};
+
+
+    DisplayOptions display_;
+
+    bool pending_visual_textobj_{false};
+    char pending_visual_textobj_kind_{0};
 };
 
 } // namespace sjtu

@@ -670,4 +670,70 @@ void Window::MovePercentLine(const Buffer& buffer, std::size_t count) {
     MoveGotoLine(buffer, target);
 }
 
+
+// ===== 窗口滚动 =====
+
+void Window::ScrollLines(const Buffer& buffer, long delta) {
+    std::size_t N = buffer.GetLineCount();
+    long new_top = static_cast<long>(viewport_.top_) + delta;
+    if (new_top < 0) {
+        new_top = 0;
+    }
+    if (static_cast<std::size_t>(new_top) >= N) {
+        new_top = static_cast<long>(N > 0 ? N - 1 : 0);
+    }
+    viewport_.top_ = static_cast<std::size_t>(new_top);
+    // 光标保护
+    std::size_t min_row = viewport_.top_;
+    std::size_t max_row = std::min(N - 1, viewport_.top_ + viewport_.rows_ - 1);
+    if (cursor_.row_ < min_row || cursor_.row_ > max_row) {
+        std::size_t target_row = (cursor_.row_ < min_row) ? min_row : max_row;
+        const std::string& line = buffer.GetLineAt(target_row);
+        std::size_t column = RenderColumnToBufferColumn(line, desired_column_);
+        std::size_t max_col = line.empty() ? 0 : line.size() - 1;
+        cursor_.row_ = target_row;
+        cursor_.column_ = std::min(column, max_col);
+    }
+}
+
+void Window::ScrollHalfScreen(const Buffer& buffer, long delta) {
+    ScrollLines(buffer, delta);
+}
+
+void Window::AlignTop(const Buffer&) {
+    viewport_.top_ = cursor_.row_;
+}
+
+void Window::AlignCenter(const Buffer&) {
+    std::size_t h = viewport_.rows_;
+    std::size_t mid = h / 2;
+    if (h % 2 == 0) {
+        if (cursor_.row_ >= mid) {
+            viewport_.top_ = cursor_.row_ - (mid - 1);
+        }
+        else {
+            viewport_.top_ = 0;
+        }
+    }
+    else {
+        if (cursor_.row_ >= mid) {
+            viewport_.top_ = cursor_.row_ - mid;
+        }
+        else {
+            
+        }
+    }
+}
+
+void Window::AlignBottom(const Buffer&) {
+    if (viewport_.rows_ > 0) {
+        if (cursor_.row_ + 1 >= viewport_.rows_) {
+            viewport_.top_ = cursor_.row_ + 1 - viewport_.rows_;}
+
+        else {
+            viewport_.top_ = 0;
+        }
+    }
+}
+
 } // namespace sjtu

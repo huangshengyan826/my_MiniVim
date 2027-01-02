@@ -1,6 +1,8 @@
 #include "Renderer.hpp"
 #include "TextLayout.hpp"
 
+#include <algorithm>
+
 namespace sjtu {
 
 //我们在Render中保留了所有需要用到控制序列的部分逻辑,你不应该修改它们.
@@ -133,4 +135,86 @@ std::string Renderer::ExpandForDisplay(std::string_view line) {
     //你应该在Render中调用这个函数,并把函数返回的结果按照视口剪切用于Render的某些行
     
 }
+
+std::size_t Renderer::ComputeNumberWidth(const Buffer& buffer, const Viewport& viewport, const DisplayOptions& opts, std::size_t cursor_row) {
+    if (!opts.number_ && !opts.relativenumber_) {
+        return 0;
+    }
+
+    std::size_t min_width = 4;
+    std::size_t digits = 1;
+    if (opts.number_) {
+        std::size_t last = buffer.GetLineCount();
+        digits = std::to_string(last).size();
+    }
+    if (opts.relativenumber_) {
+        std::size_t h = viewport.rows_;
+        std::size_t rel_digits = std::to_string(h).size();
+        if (rel_digits > digits) {
+            digits = rel_digits;
+        }
+    }
+
+    (void)cursor_row;
+    std::size_t w = std::max(min_width, digits + 1);
+    return w;
+}
+
+std::string Renderer::FormatLineNumber(std::size_t row, std::size_t cursor_row, const DisplayOptions& opts, std::size_t width) {
+    if (!opts.number_ && !opts.relativenumber_) {
+        return "";
+    }
+
+    std::string text;
+    bool is_cur = (row == cursor_row);
+    if (opts.number_ && opts.relativenumber_) {
+        if (is_cur) {
+            text = std::to_string(row + 1);
+  
+            if (text.size() + 1 < width) {
+                text.append(width - 1 - text.size(), ' ');
+            }
+            else {
+                text += ' ';
+            }
+        }
+        else {
+            long rel = static_cast<long>(row) - static_cast<long>(cursor_row);
+            if (rel < 0) {
+                rel = -rel;
+            }
+
+            text = std::to_string(rel);
+            if (text.size() + 1 < width) {
+                text.insert(0, width - 1 - text.size(), ' ');
+            }
+
+            text += ' ';
+        }
+        return text;
+    }
+
+    if (opts.number_) {
+        text = std::to_string(row + 1);
+    }
+    else {
+        long rel = static_cast<long>(row) - static_cast<long>(cursor_row);
+        if (rel < 0) {
+            rel = -rel;
+        }
+
+        text = std::to_string(rel);
+    }
+
+    std::string out(width, ' ');
+    if (text.size() + 1 <= width) {
+        out.replace(width - 1 - text.size(), text.size(), text);
+    }
+    else {
+        out = text + ' ';
+    }
+    
+    return out;
+}
+
 } // namespace sjtu
