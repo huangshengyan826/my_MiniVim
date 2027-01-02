@@ -1362,4 +1362,164 @@ void Editor::DoExecuteMacro(char reg, std::size_t count) {
     --macro_depth_;
 }
 
+
+// ===== undo/redo =====
+
+std::vector<std::string> Editor::CurrentLines() const {
+    std::vector<std::string> v;
+    v.reserve(buffer_.GetLineCount());
+    for (std::size_t r = 0; r < buffer_.GetLineCount(); ++r) {
+        v.push_back(buffer_.GetLineAt(r));
+    }
+    return v;
+}
+
+void Editor::ApplyLines(const std::vector<std::string>& lines) {
+    std::size_t n = buffer_.GetLineCount();
+    std::size_t m = lines.size();
+    for (std::size_t r = 0; r < std::min(n, m); ++r) {
+        buffer_.SetLine(r, lines[r]);
+    }
+    if (m > n) {
+        for (std::size_t r = n; r < m; ++r) {
+            buffer_.InsertLine(r, lines[r]);
+        }
+    }
+    else if (n > m) {
+        for (std::size_t r = n; r > m; --r) {
+            buffer_.EraseLine(r - 1);
+        }
+    }
+    buffer_.EnsureNonEmpty();
+}
+
+void Editor::SnapshotBeforeModification(Position restore_cursor) {
+    if (applying_history_) {
+        return;
+    }
+    pending_before_lines_ = CurrentLines();
+    pending_before_cursor_ = window_.GetCursor();
+    pending_restore_cursor_ = restore_cursor;
+    pending_modification_ = true;
+}
+
+void Editor::CommitModification(Position restore_cursor) {
+    if (applying_history_ || !pending_modification_) {
+        return;
+    }
+    pending_modification_ = false;
+    auto after = CurrentLines();
+    if (after == pending_before_lines_) {
+        return;
+    }
+
+    UndoNode node;
+    node.lines_before = pending_before_lines_;
+    node.lines_after = after;
+    node.cursor_before = pending_restore_cursor_;
+    node.cursor_after = restore_cursor;
+    node.valid_ = true;
+
+    if (undo_index_ < undo_stack_.size()) {
+        undo_stack_.resize(undo_index_);
+    }
+
+    undo_stack_.push_back(std::move(node));
+    if (undo_stack_.size() > 10000) {
+        undo_stack_.erase(undo_stack_.begin());
+    }
+    undo_index_ = undo_stack_.size();
+    buffer_.SetModified(true);
+}
+
+void Editor::DoUndo(std::size_t count) {
+    applying_history_ = true;
+    std::size_t n = std::min(count, undo_index_);
+    for (std::size_t i = 0; i < n; ++i) {
+        --undo_index_;
+        const UndoNode& node = undo_stack_[undo_index_];
+        ApplyLines(node.lines_before);
+        window_.SetCursor(buffer_, node.cursor_before, false);
+    }
+
+    if (n == 0) {
+        Position cur = window_.GetCursor();
+        const std::string& line = buffer_.GetLineAt(cur.row_);
+        window_.SetCurswant(BufferColumnToRenderColumn(line, cur.column_));
+    }
+    applying_history_ = false;
+}
+
+void Editor::DoRedo(std::size_t count) {
+    applying_history_ = true;
+    std::size_t avail = undo_stack_.size() - undo_index_;
+    std::size_t n = std::min(count, avail);
+    for (std::size_t i = 0; i < n; ++i) {
+        const UndoNode& node = undo_stack_[undo_index_];
+        ApplyLines(node.lines_after);
+        window_.SetCursor(buffer_, node.cursor_after, false);
+        ++undo_index_;
+    }
+
+    if (n == 0) {
+        Position cur = window_.GetCursor();
+        const std::string& line = buffer_.GetLineAt(cur.row_);
+        window_.SetCurswant(BufferColumnToRenderColumn(line, cur.column_));
+    }
+    applying_history_ = false;
+}
+
+void Editor::DoUndoLine() {
+    if (!line_snapshot_.valid_) {
+        Position cur = window_.GetCursor();
+        const std::string& line = buffer_.GetLineAt(cur.row_);
+        window_.SetCurswant(BufferColumnToRenderColumn(line, cur.column_));
+        return;
+    }
+
+    applying_history_ = true;
+    std::size_t row = line_snapshot_.row_;
+    if (row >= buffer_.GetLineCount()) {
+        applying_history_ = false;
+        return;
+    }
+
+    Position cur = window_.GetCursor();
+    LineSnapshot new_snap;
+    new_snap.valid_ = true;
+    new_snap.row_ = row;
+    new_snap.content_ = buffer_.GetLineAt(row);
+    new_snap.col_ = (cur.row_ == row) ? cur.column_ : line_snapshot_.col_;
+
+    std::vector<std::string> before = CurrentLines();
+    std::vector<std::string> after = before;
+    after[row] = line_snapshot_.content_;
+
+    buffer_.SetLine(row, line_snapshot_.content_);
+
+    UndoNode node;
+    node.lines_before = before;
+    node.lines_after = after;
+    node.cursor_before = cur;
+    node.cursor_after = cur;
+    node.valid_ = true;
+    if (undo_index_ < undo_stack_.size()) {
+        undo_stack_.resize(undo_index_);
+    }
+
+    undo_stack_.push_back(std::move(node));
+    undo_index_ = undo_stack_.size();
+
+    line_snapshot_ = new_snap;
+
+    std::size_t col = line_snapshot_.col_;
+    const std::string& tl = buffer_.GetLineAt(row);
+    if (col >= tl.size()) {
+        col = tl.empty() ? 0 : tl.size() - 1;
+    }
+    window_.SetCursor(buffer_, Position{row, col}, false);
+    window_.SetCurswant(BufferColumnToRenderColumn(tl, col));
+    applying_history_ = false;
+}
+
 } // namespace sjtu
