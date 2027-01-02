@@ -59,6 +59,10 @@ enum class ActionKind {
     StopRecord,    // q（录制中）
     ExecuteMacro,  // @{reg}
     ExecuteLastMacro, // Q
+
+    Undo,
+    Redo,
+    UndoLine,
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理

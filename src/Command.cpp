@@ -459,7 +459,18 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
                 a.count_ = count;
                 a.has_count_ = explicit_count;
                 return a;
-                
+
+            case 'u':
+                a = GenerateCommand(ActionKind::Undo);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+            case 'U':
+                a = GenerateCommand(ActionKind::UndoLine);
+                a.count_ = count;
+                a.has_count_ = explicit_count;
+                return a;
+            
             default: return {};
         }
         a.count_ = count;

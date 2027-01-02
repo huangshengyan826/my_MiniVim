@@ -22,6 +22,24 @@ Editor负责协调各个模块,保存当前模式,并根据输入调用Buffer和
 
 namespace sjtu {
 
+// 历史节点
+struct UndoNode {
+    std::vector<std::string> lines_before;
+    std::vector<std::string> lines_after;
+    Position cursor_before{};
+    Position cursor_after{};
+    bool valid_{false};
+};
+
+// 行快照
+struct LineSnapshot {
+    bool valid_{false};
+    std::size_t row_{0};
+    std::string content_;
+    std::size_t col_{0};
+};
+
+
 class Editor {
 
 public:
@@ -90,6 +108,14 @@ private:
     void StartMacroRecordingIfNeeded(KeyEvent key);
     void FinishKeyProcess();
 
+    void SnapshotBeforeModification(Position restore_cursor);
+    void CommitModification(Position restore_cursor);
+    void DoUndo(std::size_t count);
+    void DoRedo(std::size_t count);
+    void DoUndoLine();
+    std::vector<std::string> CurrentLines() const;
+    void ApplyLines(const std::vector<std::string>& lines);
+
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
     Window window_; //光标和当前可见区域
@@ -125,6 +151,15 @@ private:
     char last_recorded_register_{0};
     int macro_depth_{0};
     bool in_macro_replay_{false};
+
+    std::vector<UndoNode> undo_stack_;
+    std::size_t undo_index_{0};      // 已应用的修改数（redo 栈 = [undo_index_, size)）
+    std::vector<std::string> pending_before_lines_;
+    Position pending_before_cursor_{};
+    bool pending_modification_{false};
+    Position pending_restore_cursor_{};
+    LineSnapshot line_snapshot_;
+    bool applying_history_{false};
 };
 
 } // namespace sjtu
