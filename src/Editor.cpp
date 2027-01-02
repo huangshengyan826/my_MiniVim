@@ -189,6 +189,13 @@ void Editor::Execute(const EditorAction& action) {
         case ActionKind::DeleteToEnd:
             DoDeleteToEnd(action.count_);
             return;
+
+        case ActionKind::Change:
+            DoChangeMotion(action);
+            return;
+        case ActionKind::ChangeToEnd:
+            DoChangeToEnd(action.count_);
+            return;
     }
 }
 
@@ -271,10 +278,6 @@ void Editor::LeaveInsert() {
     }
 
     window_.SetCursor(buffer_, cursor_position, false);
-    if (!insert_session_modified_ && !buffer_.IsModified()) {
-        // 没有有效修改时保持 modified 状态
-    }
-
     insert_session_active_ = false;
 }
 
@@ -839,8 +842,154 @@ void Editor::DoDeleteToEnd(std::size_t count) {
     if (line.empty()) {
         col = 0;
     }
-    
+
     window_.SetCursor(buffer_, Position{start.row_, col}, false);
+}
+
+void Editor::DoChangeMotion(const EditorAction& action) {
+    // cc / [count]cc：删除行，留空行，进入 Insert
+    if (action.char_arg_ == 'c') {
+        std::size_t cnt = action.count_;
+        Position start = window_.GetCursor();
+        std::size_t last_row = std::min(start.row_ + cnt - 1, buffer_.GetLineCount() - 1);
+        std::size_t first_row = start.row_;
+        std::string removed;
+        for (std::size_t r = first_row; r <= last_row; ++r) {
+            removed += buffer_.GetLineAt(r);
+            if (r < last_row) {
+                removed += '\n';
+            }
+        }
+
+        WriteRegister(removed, true);
+        // 删除这些行，但保留一行空行
+        for (std::size_t r = first_row; r <= last_row; ++r) {
+            buffer_.EraseLine(first_row);
+        }
+
+        buffer_.InsertLine(first_row, "");
+        buffer_.EnsureNonEmpty();
+        EnterInsert(Position{first_row, 0});
+        return;
+    }
+
+    if (!action.motion_.has_value()) {
+        return;
+    }
+
+    // cw / cW 特例：非空白上等价 ce / cE
+    Motion motion = *action.motion_;
+    std::size_t motion_count = action.motion_count_;
+    if (motion == Motion::WordForward || motion == Motion::WORDForward) {
+        Position cur = window_.GetCursor();
+        const std::string& line = buffer_.GetLineAt(cur.row_);
+        bool on_nonblank = cur.column_ < line.size() && line[cur.column_] != ' ' && line[cur.column_] != '\t';
+        if (on_nonblank) {
+            motion = (motion == Motion::WordForward) ? Motion::WordEnd : Motion::WORDEnd;
+        }
+    }
+
+    bool ok = false;
+    Range r = ComputeMotionRange(motion, motion_count, ok);
+    if (!ok) {
+        return;
+    }
+
+    if (r.type_ == RangeType::Linewise) {
+        std::size_t r1 = r.start_.row_;
+        std::size_t r2 = r.end_.row_;
+        std::string removed;
+        for (std::size_t row = r1; row <= r2; ++row) {
+            removed += buffer_.GetLineAt(row);
+            if (row < r2) {
+                removed += '\n';
+            }
+        }
+
+        WriteRegister(removed, true);
+        for (std::size_t row = r1; row <= r2; ++row) {
+            buffer_.EraseLine(r1);
+        }
+
+        buffer_.InsertLine(r1, "");
+        EnterInsert(Position{r1, 0});
+        return;
+    }
+
+    Position s = r.start_, e = r.end_;
+    bool inclusive = (r.type_ == RangeType::CharacterwiseInclusive);
+    // 空 exclusive 范围：不删，直接当前位置进入 Insert
+    if (!inclusive && s.row_ == e.row_ && s.column_ == e.column_) {
+        EnterInsert(s);
+        return;
+    }
+
+    std::string removed;
+    Position insert_pos = s;
+    if (s.row_ == e.row_) {
+        const std::string& line = buffer_.GetLineAt(s.row_);
+        std::size_t end_col = e.column_ + (inclusive ? 1 : 0);
+        if (end_col > line.size()) {
+            end_col = line.size();
+        }
+        if (s.column_ <= end_col) {
+            removed = line.substr(s.column_, end_col - s.column_);
+        }
+
+        buffer_.EraseRange(Position{s.row_, s.column_}, Position{s.row_, end_col});
+    }
+    else {
+        removed += buffer_.GetLineAt(s.row_).substr(s.column_);
+        removed += '\n';
+        for (std::size_t row = s.row_ + 1; row < e.row_; ++row) {
+            removed += buffer_.GetLineAt(row);
+            removed += '\n';
+        }
+
+        std::size_t end_col = e.column_ + (inclusive ? 1 : 0);
+        if (end_col > buffer_.GetLineAt(e.row_).size()) {
+            end_col = buffer_.GetLineAt(e.row_).size();
+        }
+
+        removed += buffer_.GetLineAt(e.row_).substr(0, end_col);
+        buffer_.EraseRange(Position{s.row_, s.column_}, Position{e.row_, end_col});
+    }
+
+    WriteRegister(removed, false);
+
+    // 在 range 起点进入 Insert
+    buffer_.EnsureNonEmpty();
+    std::size_t row = std::min(insert_pos.row_, buffer_.GetLineCount() - 1);
+    std::size_t col = std::min(insert_pos.column_, buffer_.GetLineAt(row).size());
+    EnterInsert(Position{row, col});
+}
+
+void Editor::DoChangeToEnd(std::size_t count) {
+    Position start = window_.GetCursor();
+    std::size_t last_row = std::min(start.row_ + count - 1, buffer_.GetLineCount() - 1);
+    std::string removed;
+    const std::string& first = buffer_.GetLineAt(start.row_);
+    removed += first.substr(start.column_);
+    if (last_row > start.row_) {
+        removed += '\n';
+        for (std::size_t r = start.row_ + 1; r <= last_row; ++r) {
+            removed += buffer_.GetLineAt(r);
+            if (r < last_row) {
+                removed += '\n';
+            }
+        }
+    }
+
+    WriteRegister(removed, false);
+
+    buffer_.EraseRange(Position{start.row_, start.column_}, Position{start.row_, first.size()});
+    for (std::size_t r = start.row_ + 1; r <= last_row && start.row_ + 1 < buffer_.GetLineCount(); ++r) {
+        buffer_.EraseLine(start.row_ + 1);
+    }
+    
+    buffer_.EnsureNonEmpty();
+    std::size_t col = std::min(start.column_, buffer_.GetLineAt(start.row_).size());
+    EnterInsert(Position{start.row_, col});
 }
 
 } // namespace sjtu

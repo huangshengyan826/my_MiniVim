@@ -13,7 +13,7 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         pending_replace_ = false;
 
         pending_delete_ = false;
-        delete_doubled_ = false;
+        pending_change_ = false;
         return {};
     }
 
@@ -47,38 +47,102 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         collecting_count_ = false;
     }
 
-    if (pending_delete_) {
-        if (key.code_ == KeyCode::Character && key.value_ == 'd') {
-            // dd / [count]dd
-            pending_delete_ = false;
-            EditorAction a = GenerateCommand(ActionKind::Delete);
-            a.count_ = pending_delete_count_ * (explicit_count ? count : 1);
-            if (a.count_ > COUNT_MAX) {
-                a.count_ = COUNT_MAX;
-            }
-
+    // pending replace
+    if (pending_replace_) {
+        pending_replace_ = false;
+        std::size_t c = pending_replace_count_;
+        pending_replace_count_ = 1;
+        if (key.code_ == KeyCode::Character && key.value_ >= 0x20 && key.value_ < 0x7F) {
+            EditorAction a = GenerateCommand(ActionKind::ReplaceChar);
+            a.char_arg_ = key.value_;
+            a.count_ = c;
             a.has_count_ = true;
-            a.operator_count_ = 1;
-            a.motion_count_ = a.count_;
-            a.char_arg_ = 'd'; // 标记 doubled
             return a;
         }
-        // 其他 key 作为 motion：把 operator 与 motion 一起返回
-        pending_delete_ = false;
-        EditorAction a;
+        return {};
+    }
 
+    // pending delete
+    if (pending_delete_) {
         std::size_t op_count = pending_delete_count_;
+        pending_delete_ = false;
         pending_delete_count_ = 1;
+        if (key.code_ == KeyCode::Character && key.value_ == 'd') {
+            EditorAction a = GenerateCommand(ActionKind::Delete);
+            std::size_t combined = op_count;
+            if (explicit_count) {
+                if (op_count > COUNT_MAX / count) {
+                    combined = COUNT_MAX;
+                }
+                else {
+                    combined = op_count * count;
+                }
+            }
+            a.count_ = combined;
+            a.has_count_ = true;
+            a.char_arg_ = 'd';
+            return a;
+        }
+
         EditorAction m = Feed(key);
         if (m.kind_ == ActionKind::Move && m.motion_.has_value()) {
-            a.kind_ = ActionKind::Delete;
+            EditorAction a = GenerateCommand(ActionKind::Delete);
             a.motion_ = m.motion_;
             a.operator_count_ = op_count;
             a.motion_count_ = m.count_;
-            a.has_count_ = true;
-            a.count_ = op_count * m.count_;
-            if (a.count_ > COUNT_MAX) {
+            if (m.has_count_ && op_count > COUNT_MAX / m.count_) {
                 a.count_ = COUNT_MAX;
+            }
+            else {
+                a.count_ = op_count * m.count_;
+            }
+
+            a.has_count_ = true;
+            return a;
+        }
+        return {};
+    }
+
+    // pending change
+    if (pending_change_) {
+        std::size_t op_count = pending_change_count_;
+        pending_change_ = false;
+        pending_change_count_ = 1;
+        if (key.code_ == KeyCode::Character && key.value_ == 'c') {
+            EditorAction a = GenerateCommand(ActionKind::Change);
+            std::size_t combined = op_count;
+            if (explicit_count) {
+                if (op_count > COUNT_MAX / count) {
+                    combined = COUNT_MAX;
+                }
+                else {
+                    combined = op_count * count;
+                }
+            }
+            a.count_ = combined;
+            a.has_count_ = true;
+            a.char_arg_ = 'c';
+            return a;
+        }
+
+        EditorAction m = Feed(key);
+        if (m.kind_ == ActionKind::Move && m.motion_.has_value()) {
+            EditorAction a = GenerateCommand(ActionKind::Change);
+            a.motion_ = m.motion_;
+            a.operator_count_ = op_count;
+            a.motion_count_ = m.count_;
+            if (m.has_count_ && op_count > COUNT_MAX / m.count_) {
+                a.count_ = COUNT_MAX;
+            }
+            else {
+                a.count_ = op_count * m.count_;
+            }
+
+            a.has_count_ = true;
+            // cw / cW 特例：非空白字符上等价 ce / cE
+            if ((m.motion_ == Motion::WordForward || m.motion_ == Motion::WORDForward)) {
+                Position cur = Position{};
+                a.char_arg_ = (m.motion_ == Motion::WordForward) ? 'w' : 'W';
             }
             return a;
         }
@@ -213,6 +277,15 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
                 return {};
             }
             case 'D': a = GenerateCommand(ActionKind::DeleteToEnd); break;
+
+            case 'c': {
+                pending_change_ = true;
+                pending_change_count_ = count;
+                collecting_count_ = false;
+                count_buf_.clear();
+                return {};
+            }
+            case 'C': a = GenerateCommand(ActionKind::ChangeToEnd); break;
 
             default: return {};
         }

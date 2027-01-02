@@ -70,6 +70,9 @@ private:
     void DoDeleteMotion(const EditorAction& action);
     void DoDeleteToEnd(std::size_t count);
 
+    void DoChangeMotion(const EditorAction& action);
+    void DoChangeToEnd(std::size_t count);
+
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置
     Window window_; //光标和当前可见区域

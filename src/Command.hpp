@@ -40,6 +40,9 @@ enum class ActionKind {
 
     Delete,        // d / dd
     DeleteToEnd,   // D
+
+    Change,
+    ChangeToEnd,
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
@@ -90,7 +93,9 @@ private:
 
     bool pending_delete_{false};
     std::size_t pending_delete_count_{1};
-    bool delete_doubled_{false}; // 第二次 d
+
+    bool pending_change_{false};
+    std::size_t pending_change_count_{1};
 };
 
 } // namespace sjtu
