@@ -2,11 +2,12 @@
 #include "TextLayout.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace sjtu {
 
 //我们在Render中保留了所有需要用到控制序列的部分逻辑,你不应该修改它们.
-//啥是控制序列?它们是嵌入在文本流中的“指令”,告诉终端执行特定操作(比如移动光标、改变文字颜色、清屏或清除行内容).   
+//啥是控制序列?它们是嵌入在文本流中的“指令”,告诉终端执行特定操作(比如移动光标、改变文字颜色、清屏或清除行内容).
 namespace {
 
 void AppendClearedLine(std::string& frame, std::string_view contents, std::size_t width, bool newline) {
@@ -25,92 +26,168 @@ std::string CursorSequence(std::size_t row, std::size_t column) {
     return "\x1b[" + std::to_string(row) + ';' + std::to_string(column) + 'H';
 }
 
+bool PositionLess(const Position& a, const Position& b) {
+    return a.row_ < b.row_ || (a.row_ == b.row_ && a.column_ < b.column_);
+}
+
 }
 
 std::string Renderer::Render(const Buffer& buffer, const Window& window, const RenderState& state) const {
-    //1. 隐藏光标并回到屏幕左上角,开始拼接新的一帧(一帧就是一个长string)
-    //2. 按视口逐行取Buffer内容,展开Tab后再横向截取;超出文件的行显示~
-    //3. 绘制底部一行,优先显示命令行,其次是提示信息,最后是Insert模式标记
-    //4. 根据当前模式计算光标的屏幕位置,追加定位序列并重新显示光标
-    //你应该区分我们的Cursor光标(它代表当前用户在修改文件的哪个位置)和终端显示的白色亮条,白色亮条在屏幕中的位置是由光标位置和视口位置计算的
     auto& viewport = window.GetViewport();
-    auto width = std::max<std::size_t>(viewport.columns_, 1);
+    std::size_t total_width = std::max<std::size_t>(viewport.columns_, 1);
+    Position cursor = window.GetCursor();
+    std::size_t cursor_row = cursor.row_;
+    std::size_t number_width = ComputeNumberWidth(buffer, viewport, state.display_, cursor_row);
+    if (number_width > total_width) {
+        number_width = total_width;
+    }
+    std::size_t text_width = total_width - number_width;
+
+    bool visual = state.visual_active_;
+    Position visual_start = state.visual_anchor_;
+    Position visual_end = state.visual_cursor_;
+    if (visual && PositionLess(visual_end, visual_start)) {
+        std::swap(visual_start, visual_end);
+    }
+    bool visual_linewise = state.visual_linewise_;
 
     std::string frame;
-    frame.reserve((viewport.rows_ + 1) * (width + 8));
+    frame.reserve((viewport.rows_ + 1) * (total_width + 8));
     frame += "\x1b[?25l";
     frame += "\x1b[H";
 
     for (std::size_t screen_row = 0; screen_row < viewport.rows_; ++screen_row) {
         std::size_t buffer_row = screen_row + viewport.top_;
-        std::string visible_part;
-        
-        visible_part.reserve(width);
-        
-        if(buffer_row < buffer.GetLineCount()){
-            const std::string& line = buffer.GetLineAt(buffer_row);
-            std::size_t cur_column = 0;
-            
-            for(char ch : line){
-                std::size_t next_column = NextScreenColumn(cur_column, ch);
-                std::size_t l = std::max(cur_column, viewport.left_);
-                std::size_t h = std::min(next_column, viewport.left_ + width);
-                
-                if(l < h){
-                    if(ch=='\t'){
-                        visible_part.append(h - l, ' ');
-                    }
-                    else{
-                        visible_part.push_back(ch);
-                    }
+        bool text_row = buffer_row < buffer.GetLineCount();
+
+        std::string content;
+        if (number_width > 0) {
+            if (text_row) {
+                content = FormatLineNumber(buffer_row, cursor_row, state.display_, number_width);
+            }
+            else {
+                content.assign(number_width, ' ');
+            }
+        }
+
+        if (!text_row) {
+            content += "~";
+            AppendClearedLine(frame, content, total_width, true);
+            continue;
+        }
+
+        const std::string& line = buffer.GetLineAt(buffer_row);
+        bool selected_row = false;
+        std::size_t sel_begin = 0;
+        std::size_t sel_end = 0;
+        if (visual) {
+            if (visual_linewise) {
+                if (buffer_row >= visual_start.row_ && buffer_row <= visual_end.row_) {
+                    selected_row = true;
+                    sel_begin = 0;
+                    sel_end = line.size();
                 }
-                cur_column = next_column;
-                if(cur_column >= viewport.left_ + width){
-                    break;
+            }
+            else if (buffer_row >= visual_start.row_ && buffer_row <= visual_end.row_) {
+                selected_row = true;
+                sel_begin = (buffer_row == visual_start.row_) ? visual_start.column_ : 0;
+                if (buffer_row == visual_end.row_) {
+                    sel_end = std::min(line.size(), visual_end.column_ + 1);
+                }
+                else {
+                    sel_end = line.size();
+                }
+                if (sel_begin > sel_end) {
+                    sel_begin = sel_end;
                 }
             }
         }
-        else{
-            visible_part = "~";
+
+        std::string body;
+        std::size_t cur_column = 0;
+        bool reverse = false;
+        bool has_escape = false;
+        if (text_width > 0) {
+            for (std::size_t i = 0; i < line.size() && cur_column < viewport.left_ + text_width; ++i) {
+                std::size_t next_column = NextScreenColumn(cur_column, line[i]);
+                std::size_t l = std::max(cur_column, viewport.left_);
+                std::size_t h = std::min(next_column, viewport.left_ + text_width);
+                if (l < h) {
+                    bool selected = selected_row && i >= sel_begin && i < sel_end;
+                    if (selected != reverse) {
+                        body += selected ? "\x1b[7m" : "\x1b[27m";
+                        has_escape = true;
+                        reverse = selected;
+                    }
+                    if (line[i] == '\t') {
+                        body.append(h - l, ' ');
+                    }
+                    else {
+                        body.push_back(line[i]);
+                    }
+                }
+                cur_column = next_column;
+            }
+        }
+        if (reverse) {
+            body += "\x1b[27m";
+            has_escape = true;
         }
 
-            AppendClearedLine(frame,visible_part,width,true);
-        
+        content += body;
+        if (has_escape) {
+            AppendClearedLine(frame, content, content.size(), true);
+        }
+        else {
+            AppendClearedLine(frame, content, total_width, true);
+        }
     }
 
     std::string bottom;
-    if(state.mode_ == Mode::CommandLine){
+    if (state.mode_ == Mode::CommandLine) {
         bottom = ":" + state.command_;
     }
-    else if (!state.message_.empty()){
+    else if (state.search_input_) {
+        bottom = std::string(state.search_forward_ ? "/" : "?") + state.search_pattern_;
+    }
+    else if (!state.message_.empty()) {
         bottom = state.message_;
     }
-    else if (state.mode_ == Mode::Insert){
+    else if (state.mode_ == Mode::Insert) {
         bottom = "-- INSERT --";
     }
-    AppendClearedLine(frame, bottom, width, false);
-    //这里是提示3中的部分
-    //我们只会在CommandMode的时候检查一下底部的命令内容,在NormalMode不会看底部,所以message你可以随意写
-
-    std::size_t cursor_row{0};
-    std::size_t cursor_column{0};
-
-    if (state.mode_==Mode::CommandLine){
-        cursor_row = viewport.rows_;
-        cursor_column = state.command_.length() + 1;
+    else if (state.mode_ == Mode::Visual) {
+        bottom = "-- VISUAL --";
     }
-    else{
-        Position cursor = window.GetCursor();
-        cursor_row = (cursor.row_ >= viewport.top_) ? cursor.row_ -viewport.top_ : 0;
-        
-        if(cursor.row_ < buffer.GetLineCount()){
-            const std::string &line = buffer.GetLineAt(cursor.row_);
+    else if (state.mode_ == Mode::VisualLine) {
+        bottom = "-- VISUAL LINE --";
+    }
+    AppendClearedLine(frame, bottom, total_width, false);
+
+    std::size_t cursor_screen_row = 0;
+    std::size_t cursor_screen_column = 0;
+    if (state.mode_ == Mode::CommandLine) {
+        cursor_screen_row = viewport.rows_;
+        cursor_screen_column = state.command_.size() + 1;
+    }
+    else if (state.search_input_) {
+        cursor_screen_row = viewport.rows_;
+        cursor_screen_column = state.search_pattern_.size() + 1;
+    }
+    else {
+        cursor_screen_row = cursor.row_ >= viewport.top_ ? cursor.row_ - viewport.top_ : 0;
+        if (cursor.row_ < buffer.GetLineCount()) {
+            const std::string& line = buffer.GetLineAt(cursor.row_);
             std::size_t display_column = BufferColumnToRenderColumn(line, cursor.column_);
-            cursor_column = (display_column >= viewport.left_) ? display_column - viewport.left_ : 0;  
+            std::size_t offset = display_column >= viewport.left_ ? display_column - viewport.left_ : 0;
+            cursor_screen_column = number_width + offset;
+        }
+        if (cursor_screen_column >= total_width) {
+            cursor_screen_column = total_width - 1;
         }
     }
 
-    frame += CursorSequence(cursor_row + 1, cursor_column + 1);
+    frame += CursorSequence(cursor_screen_row + 1, cursor_screen_column + 1);
     frame += "\x1b[?25h";
     return frame;
 }
@@ -119,21 +196,18 @@ std::string Renderer::ExpandForDisplay(std::string_view line) {
     std::string expanded;
     std::size_t current_column = 0;
 
-    for (char c : line){
-        if (c == '\t'){
+    for (char c : line) {
+        if (c == '\t') {
             std::size_t spaces = tabStop - (current_column % tabStop);
-            expanded.append(spaces,' ');
+            expanded.append(spaces, ' ');
             current_column += spaces;
         }
-        else{
+        else {
             expanded.push_back(c);
             current_column++;
         }
     }
     return expanded;
-    //从左到右扫描buffer中一整行的实际内容,并扩展到render应该输出的视图
-    //你应该在Render中调用这个函数,并把函数返回的结果按照视口剪切用于Render的某些行
-    
 }
 
 std::size_t Renderer::ComputeNumberWidth(const Buffer& buffer, const Viewport& viewport, const DisplayOptions& opts, std::size_t cursor_row) {
@@ -148,7 +222,7 @@ std::size_t Renderer::ComputeNumberWidth(const Buffer& buffer, const Viewport& v
         digits = std::to_string(last).size();
     }
     if (opts.relativenumber_) {
-        std::size_t h = viewport.rows_;
+        std::size_t h = std::max<std::size_t>(1, viewport.rows_);
         std::size_t rel_digits = std::to_string(h).size();
         if (rel_digits > digits) {
             digits = rel_digits;
@@ -156,8 +230,7 @@ std::size_t Renderer::ComputeNumberWidth(const Buffer& buffer, const Viewport& v
     }
 
     (void)cursor_row;
-    std::size_t w = std::max(min_width, digits + 1);
-    return w;
+    return std::max(min_width, digits + 1);
 }
 
 std::string Renderer::FormatLineNumber(std::size_t row, std::size_t cursor_row, const DisplayOptions& opts, std::size_t width) {
@@ -166,55 +239,41 @@ std::string Renderer::FormatLineNumber(std::size_t row, std::size_t cursor_row, 
     }
 
     std::string text;
+    bool left_align = false;
     bool is_cur = (row == cursor_row);
     if (opts.number_ && opts.relativenumber_) {
         if (is_cur) {
             text = std::to_string(row + 1);
-  
-            if (text.size() + 1 < width) {
-                text.append(width - 1 - text.size(), ' ');
-            }
-            else {
-                text += ' ';
-            }
+            left_align = true;
         }
         else {
             long rel = static_cast<long>(row) - static_cast<long>(cursor_row);
-            if (rel < 0) {
-                rel = -rel;
-            }
-
+            if (rel < 0) {rel = -rel;}
             text = std::to_string(rel);
-            if (text.size() + 1 < width) {
-                text.insert(0, width - 1 - text.size(), ' ');
-            }
-
-            text += ' ';
         }
-        return text;
     }
-
-    if (opts.number_) {
+    else if (opts.number_) {
         text = std::to_string(row + 1);
     }
     else {
         long rel = static_cast<long>(row) - static_cast<long>(cursor_row);
-        if (rel < 0) {
-            rel = -rel;
-        }
-
+        if (rel < 0) {rel = -rel;}
         text = std::to_string(rel);
     }
 
-    std::string out(width, ' ');
-    if (text.size() + 1 <= width) {
-        out.replace(width - 1 - text.size(), text.size(), text);
+    std::size_t field = width > 0 ? width - 1 : 0;
+    std::string out(field, ' ');
+    if (text.size() >= field) {
+        // 正常情况下 ComputeNumberWidth 已保证能放下；这里做保护，避免越界
+        out = text.substr(0, field);
+    }
+    else if (left_align) {
+        out.replace(0, text.size(), text);
     }
     else {
-        out = text + ' ';
+        out.replace(field - text.size(), text.size(), text);
     }
-    
-    return out;
+    return out + ' ';
 }
 
 } // namespace sjtu

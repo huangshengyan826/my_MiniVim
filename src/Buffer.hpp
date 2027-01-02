@@ -30,7 +30,8 @@ public:
     void SplitLine(std::size_t row, std::size_t column);
     void JoinLine(std::size_t row);
     void Save();
-    void SaveAs(const std::filesystem::path& path);
+    // update_name 为 false 时只写文件，不改变当前文件名（:w otherfile）
+    void SaveAs(const std::filesystem::path& path, bool update_name = true);
 
     // 新增: 行级与区间接口
     void SetLine(std::size_t row, std::string content, bool mark_modified = true);

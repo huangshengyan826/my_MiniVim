@@ -22,6 +22,44 @@ bool SameWordClass(char a, char b) {
     }
     return IsWordChar(a) == IsWordChar(b);
 }
+
+bool IsWordStartAt(const std::string& line, std::size_t column, bool big_word) {
+    if (column >= line.size() || IsBlank(line[column])) {
+        return false;
+    }
+    if (column == 0) {
+        return true;
+    }
+    if (IsBlank(line[column - 1])) {
+        return true;
+    }
+    if (big_word) {
+        return false;
+    }
+    return IsWordChar(line[column]) != IsWordChar(line[column - 1]);
+}
+
+bool IsWordEndAt(const std::string& line, std::size_t column, bool big_word) {
+    if (column >= line.size() || IsBlank(line[column])) {
+        return false;
+    }
+    if (column + 1 >= line.size()) {
+        return true;
+    }
+    if (IsBlank(line[column + 1])) {
+        return true;
+    }
+    if (big_word) {
+        return false;
+    }
+    return IsWordChar(line[column]) != IsWordChar(line[column + 1]);
+}
+
+Position LastBufferPosition(const Buffer& buffer) {
+    std::size_t row = buffer.GetLineCount() - 1;
+    const std::string& line = buffer.GetLineAt(row);
+    return Position{row, line.empty() ? 0 : line.size() - 1};
+}
 } // namespace
 
 void Window::Resize(ScreenSize terminal_size) {
@@ -31,18 +69,19 @@ void Window::Resize(ScreenSize terminal_size) {
     viewport_.columns_ = std::max<std::size_t>(1, terminal_size.columns_);
 }
 
-void Window::ApplyMotion(const Buffer& buffer, Motion motion) {
-    ApplyMotion(buffer, motion, 1);
+bool Window::ApplyMotion(const Buffer& buffer, Motion motion) {
+    return ApplyMotion(buffer, motion, 1);
 }
 
-void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count) {
+bool Window::ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count) {
     //1. 根据方向调用对应的移动函数,Basic中每次移动一步,在Advanced中你可以改变count/添加别的case
     //2. 将行列限制在Normal模式的合法范围内(Buffer应始终至少有一行)
     //3. 调整视口,让移动后的光标可见(EnsureCursorVisible)
     if (count == 0) {
         count = 1;
     }
-    
+
+    bool ok = true;
     switch (motion){
         case Motion::Left: 
             MoveLeft(buffer,count);
@@ -51,10 +90,20 @@ void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count)
             MoveRight(buffer,count);
             break;
         case Motion::Up: 
-            MoveUp(buffer,count);
+            if (cursor_.row_ == 0) {
+                ok = false;
+            }
+            else {
+                MoveUp(buffer,count);
+            }
             break;
         case Motion::Down: 
-            MoveDown(buffer,count);
+            if (cursor_.row_ + 1 >= buffer.GetLineCount()) {
+                ok = false;
+            }
+            else {
+                MoveDown(buffer,count);
+            }
             break;
         
         case Motion::LineBegin:
@@ -64,7 +113,7 @@ void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count)
             MoveLineFirstNonBlank(buffer);
             break;  // ^
         case Motion::LineEnd:
-            MoveLineEnd(buffer, count);
+            ok = MoveLineEnd(buffer, count);
             break;  // $ / [count]$
 
         case Motion::GotoFirstLine:
@@ -103,15 +152,20 @@ void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::size_t count)
             break;  // gE
 
         case Motion::MatchBracket:
-            MoveMatchBracket(buffer);
+            ok = MoveMatchBracket(buffer);
             break;  // %
         case Motion::PercentLine:
-            MovePercentLine(buffer, count);
+            ok = MovePercentLine(buffer, count);
             break;  // [count]%
 
-        default: break;
+        default:
+            ok = false;
+            break;
     }
-    EnsureCursorVisible(buffer);
+    if (ok) {
+        EnsureCursorVisible(buffer);
+    }
+    return ok;
 }
 
 void Window::EnsureCursorVisible(const Buffer& buffer) {
@@ -127,11 +181,12 @@ void Window::EnsureCursorVisible(const Buffer& buffer) {
     
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     std::size_t display_col = BufferColumnToRenderColumn(line, cursor_.column_);
+    std::size_t visible_columns = viewport_.columns_ > number_width_ ? viewport_.columns_ - number_width_ : 1;
     if (display_col < viewport_.left_){
         viewport_.left_ = display_col;
     }
-    else if (display_col >= viewport_.left_ + viewport_.columns_){
-        viewport_.left_ = display_col - viewport_.columns_ + 1;
+    else if (display_col >= viewport_.left_ + visible_columns){
+        viewport_.left_ = display_col - visible_columns + 1;
     }
 }
 
@@ -246,12 +301,12 @@ void Window::MoveLineFirstNonBlank(const Buffer& buffer) {
     desired_column_ = BufferColumnToRenderColumn(line, cursor_.column_);
 }
 
-void Window::MoveLineEnd(const Buffer& buffer, std::size_t count) {
+bool Window::MoveLineEnd(const Buffer& buffer, std::size_t count) {
     std::size_t last_row = buffer.GetLineCount() - 1;
     if (count > 1) {
         if (cursor_.row_ == last_row) {
             desired_column_ = CURSWANT_MAX;
-            return;
+            return false;
         }
         std::size_t target = cursor_.row_ + (count - 1);
         cursor_.row_ = std::min(target, last_row);
@@ -259,6 +314,7 @@ void Window::MoveLineEnd(const Buffer& buffer, std::size_t count) {
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     cursor_.column_ = line.empty() ? 0 : line.size() - 1;
     desired_column_ = CURSWANT_MAX;
+    return true;
 }
 
 void Window::MoveGotoLine(const Buffer& buffer, std::size_t line_number) {
@@ -274,7 +330,7 @@ void Window::MoveGotoLine(const Buffer& buffer, std::size_t line_number) {
     cursor_.row_ = target;
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     std::size_t col = 0;
-    while (col < line.size() && line[col] == ' ') {
+    while (col < line.size() && IsBlank(line[col])) {
         ++col;
     }
 
@@ -289,378 +345,292 @@ void Window::MoveGotoLine(const Buffer& buffer, std::size_t line_number) {
 
 void Window::MoveWord(const Buffer& buffer, std::size_t count, bool big_word, bool backward, bool dummy) {
     (void)dummy;
-    if (count == 0) {
-        count = 1;
-    }
+    if (count == 0) count = 1;
 
+    Position position = cursor_;
     for (std::size_t step = 0; step < count; ++step) {
-        std::size_t r = cursor_.row_;
-        std::size_t c = cursor_.column_;
-        const std::string& line = buffer.GetLineAt(r);
+        Position target{};
         bool found = false;
+        const std::string& current = buffer.GetLineAt(position.row_);
 
         if (!backward) {
-            if (!line.empty()) {
-                if (!IsBlank(line[c])) {
-                    char cur = line[c];
-                    while (c < line.size() && !IsBlank(line[c]) && (big_word || SameWordClass(line[c], cur))) {
-                        ++c;
+            if (!current.empty()) {
+                for (std::size_t c = position.column_ + 1; c < current.size(); ++c) {
+                    if (IsWordStartAt(current, c, big_word)) {
+                        target = Position{position.row_, c};
+                        found = true;
+                        break;
                     }
-                }
-                else {
-                    while (c < line.size() && IsBlank(line[c])) {
-                        ++c;
-                    }
-                }
-
-                while (c < line.size() && IsBlank(line[c])) {
-                    ++c;
-                }
-
-                if (c < line.size()) {
-                    cursor_.column_ = c;
-                    found = true;
                 }
             }
-
             if (!found) {
-                bool moved = false;
-                for (std::size_t nr = r + 1; nr < buffer.GetLineCount(); ++nr) {
-                    const std::string& nl = buffer.GetLineAt(nr);
-                    if (nl.empty()) {
-                        cursor_.row_ = nr; cursor_.column_ = 0; moved = true;
+                for (std::size_t row = position.row_ + 1; row < buffer.GetLineCount(); ++row) {
+                    const std::string& line = buffer.GetLineAt(row);
+                    if (line.empty()) {
+                        target = Position{row, 0};
+                        found = true;
                         break;
                     }
-
-                    std::size_t cc = 0;
-                    while (cc < nl.size() && IsBlank(nl[cc])) {
-                        ++cc;
-                    }
-                    if (cc < nl.size()) {
-                        cursor_.row_ = nr; cursor_.column_ = cc; moved = true;
+                    std::size_t first = 0;
+                    while (first < line.size() && IsBlank(line[first])) ++first;
+                    if (first < line.size()) {
+                        target = Position{row, first};
+                        found = true;
                         break;
                     }
-                }
-
-                if (!moved) {
-                    std::size_t lr = buffer.GetLineCount() - 1;
-                    const std::string& ll = buffer.GetLineAt(lr);
-                    cursor_.row_ = lr;
-                    cursor_.column_ = ll.empty() ? 0 : ll.size() - 1;
-                    break;
                 }
             }
+            if (!found) target = LastBufferPosition(buffer);
         }
         else {
-            if (c > 0) {
-                std::size_t p = c - 1;
-                while (p > 0 && IsBlank(line[p])) {
-                    --p;
-                }
-
-                if (!IsBlank(line[p])) {
-                    char ch = line[p];
-                    while (p > 0 && !IsBlank(line[p - 1]) && (big_word || SameWordClass(line[p - 1], ch))) {
-                        --p;
+            if (!current.empty()) {
+                for (std::size_t c = position.column_; c-- > 0;) {
+                    if (IsWordStartAt(current, c, big_word)) {
+                        target = Position{position.row_, c};
+                        found = true;
+                        break;
                     }
-
-                    cursor_.column_ = p;
-                    found = true;
                 }
             }
-
             if (!found) {
-                bool moved = false;
-                for (std::size_t back = 1; back <= r; ++back) {
-                    std::size_t nr = r - back;
-                    const std::string& nl = buffer.GetLineAt(nr);
-                    if (nl.empty()) {
-                        cursor_.row_ = nr; cursor_.column_ = 0; moved = true;
+                for (std::size_t row = position.row_; row-- > 0;) {
+                    const std::string& line = buffer.GetLineAt(row);
+                    if (line.empty()) {
+                        target = Position{row, 0};
+                        found = true;
                         break;
                     }
-
-                    std::size_t cc = nl.size();
-                    while (cc > 0 && IsBlank(nl[cc - 1])) {
-                        --cc;
-                    }
-
-                    if (cc > 0) {
-                        std::size_t start = cc - 1;
-                        char ch = nl[start];
-                        while (start > 0 && !IsBlank(nl[start - 1]) && (big_word || SameWordClass(nl[start - 1], ch))) {
-                            --start;
+                    bool line_found = false;
+                    for (std::size_t c = line.size(); c-- > 0;) {
+                        if (IsWordStartAt(line, c, big_word)) {
+                            target = Position{row, c};
+                            found = true;
+                            line_found = true;
+                            break;
                         }
-
-                        cursor_.row_ = nr;
-                        cursor_.column_ = start;
-                        moved = true;
-                        break;
                     }
-                }
-
-                if (!moved) {
-                    cursor_.row_ = 0;
-                    cursor_.column_ = 0;
-                    break;
+                    if (line_found) break;
                 }
             }
+            if (!found) target = Position{0, 0};
         }
+
+        if (target.row_ == position.row_ && target.column_ == position.column_) {
+            break;
+        }
+        position = target;
     }
 
+    cursor_ = position;
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     desired_column_ = BufferColumnToRenderColumn(line, cursor_.column_);
 }
 
 void Window::MoveWordEnd(const Buffer& buffer, std::size_t count, bool big_word) {
-    if (count == 0) {
-        count = 1;
-    }
+    if (count == 0) count = 1;
 
+    Position position = cursor_;
     for (std::size_t step = 0; step < count; ++step) {
-        std::size_t r = cursor_.row_;
-        std::size_t c = cursor_.column_;
-        const std::string& line = buffer.GetLineAt(r);
+        Position target{};
         bool found = false;
-        if (c < line.size()) {
-            if (!IsBlank(line[c])) {
-                char ch = line[c];
-                while (c + 1 < line.size() && !IsBlank(line[c + 1]) && (big_word || SameWordClass(line[c + 1], ch))) {
-                    ++c;
-                }
-            }
-            
-            std::size_t t = c;
-            while (t < line.size() && IsBlank(line[t])) {
-                ++t;
-            }
+        const std::string& current = buffer.GetLineAt(position.row_);
 
-            if (t < line.size()) {
-                char ch = line[t];
-                std::size_t e = t;
-                while (e + 1 < line.size() && !IsBlank(line[e + 1]) && (big_word || SameWordClass(line[e + 1], ch))) {
-                    ++e;
+        if (!current.empty()) {
+            for (std::size_t c = position.column_ + 1; c < current.size(); ++c) {
+                if (IsWordEndAt(current, c, big_word)) {
+                    target = Position{position.row_, c};
+                    found = true;
+                    break;
                 }
-
-                cursor_.column_ = e;
-                found = true;
             }
         }
 
         if (!found) {
-            bool moved = false;
-            for (std::size_t nr = r + 1; nr < buffer.GetLineCount(); ++nr) {
-                const std::string& nl = buffer.GetLineAt(nr);
-                std::size_t t = 0;
-                while (t < nl.size() && IsBlank(nl[t])) {
-                    ++t;
-                }
-
-                if (t < nl.size()) {
-                    char ch = nl[t];
-                    std::size_t e = t;
-                    while (e + 1 < nl.size() && !IsBlank(nl[e + 1]) && (big_word || SameWordClass(nl[e + 1], ch))) {
-                        ++e;
+            for (std::size_t row = position.row_ + 1; row < buffer.GetLineCount(); ++row) {
+                const std::string& line = buffer.GetLineAt(row);
+                if (line.empty()) continue;
+                for (std::size_t c = 0; c < line.size(); ++c) {
+                    if (IsWordEndAt(line, c, big_word)) {
+                        target = Position{row, c};
+                        found = true;
+                        break;
                     }
-
-                    cursor_.row_ = nr;
-                    cursor_.column_ = e;
-                    moved = true;
-                    break;
                 }
-            }
-
-            if (!moved) {
-                std::size_t lr = buffer.GetLineCount() - 1;
-                const std::string& ll = buffer.GetLineAt(lr);
-                cursor_.row_ = lr;
-                cursor_.column_ = ll.empty() ? 0 : ll.size() - 1;
-                break;
+                if (found) break;
             }
         }
+
+        if (!found) target = LastBufferPosition(buffer);
+        if (target.row_ == position.row_ && target.column_ == position.column_) {
+            break;
+        }
+        position = target;
     }
 
+    cursor_ = position;
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     desired_column_ = BufferColumnToRenderColumn(line, cursor_.column_);
 }
 
 void Window::MoveWordEndBackward(const Buffer& buffer, std::size_t count, bool big_word) {
-    if (count == 0) {
-        count = 1;
-    }
+    if (count == 0) count = 1;
 
+    Position position = cursor_;
     for (std::size_t step = 0; step < count; ++step) {
-        std::size_t r = cursor_.row_;
-        std::size_t c = cursor_.column_;
-        const std::string& line = buffer.GetLineAt(r);
+        Position target{};
         bool found = false;
+        const std::string& current = buffer.GetLineAt(position.row_);
 
-        if (c > 0) {
-            std::size_t p = c - 1;
-            while (p > 0 && IsBlank(line[p])) {
-                --p;
-            }
-
-            if (!IsBlank(line[p])) {
-                char ch = line[p];
-                while (p > 0 && !IsBlank(line[p - 1]) && (big_word || SameWordClass(line[p - 1], ch))) {
-                    --p;
-                }
-
-                if (p > 0) {
-                    std::size_t q = p - 1;
-                    while (q > 0 && IsBlank(line[q])) {
-                        --q;
-                    }
-                    
-                    if (!IsBlank(line[q])) {
-                        cursor_.column_ = q;
-                        found = true;
-                    }
+        if (!current.empty()) {
+            for (std::size_t c = position.column_; c-- > 0;) {
+                if (IsWordEndAt(current, c, big_word)) {
+                    target = Position{position.row_, c};
+                    found = true;
+                    break;
                 }
             }
         }
 
         if (!found) {
-            bool moved = false;
-            for (std::size_t back = 1; back <= r; ++back) {
-                std::size_t nr = r - back;
-                const std::string& nl = buffer.GetLineAt(nr);
-                if (nl.empty()) {
-                    cursor_.row_ = nr; cursor_.column_ = 0; moved = true;
+            for (std::size_t row = position.row_; row-- > 0;) {
+                const std::string& line = buffer.GetLineAt(row);
+                if (line.empty()) {
+                    target = Position{row, 0};
+                    found = true;
                     break;
                 }
-
-                std::size_t cc = nl.size();
-                while (cc > 0 && IsBlank(nl[cc - 1])) {
-                    --cc;
+                bool line_found = false;
+                for (std::size_t c = line.size(); c-- > 0;) {
+                    if (IsWordEndAt(line, c, big_word)) {
+                        target = Position{row, c};
+                        found = true;
+                        line_found = true;
+                        break;
+                    }
                 }
-
-                if (cc > 0) {
-                    cursor_.row_ = nr;
-                    cursor_.column_ = cc - 1;
-                    moved = true;
-                    break;
-                }
-            }
-
-            if (!moved) {
-                cursor_.row_ = 0;
-                cursor_.column_ = 0;
-                break;
+                if (line_found) break;
             }
         }
+
+        if (!found) target = Position{0, 0};
+        if (target.row_ == position.row_ && target.column_ == position.column_) {
+            break;
+        }
+        position = target;
     }
 
+    cursor_ = position;
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     desired_column_ = BufferColumnToRenderColumn(line, cursor_.column_);
 }
 
-void Window::MoveMatchBracket(const Buffer& buffer) {
-    const std::string& line = buffer.GetLineAt(cursor_.row_);
-    std::size_t start_col = std::string::npos;
-    char target = 0;
-    bool in_quote = false;
-    for (std::size_t c = cursor_.column_; c < line.size(); ++c) {
-        char ch = line[c];
-        if (ch == '\\') {
-            ++c;
-            continue;
-        }
-
-        if (ch == '"') {
-            in_quote = !in_quote;
-            continue;
-        }
-
-        if (in_quote) {
-            continue;
-        }
-
-        if (ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == '{' || ch == '}') {
-            start_col = c; target = ch;
-            break;
-        }
-    }
-
-    if (start_col == std::string::npos) {
-        return;
-    }
-
-    auto is_open = [](char c){ return c == '(' || c == '[' || c == '{'; };
-    auto pair_of = [](char c)->char {
+bool Window::MoveMatchBracket(const Buffer& buffer) {
+    auto is_open = [](char c) { return c == '(' || c == '[' || c == '{'; };
+    auto pair_of = [](char c) -> char {
         switch (c) {
             case '(': return ')'; case '[': return ']'; case '{': return '}';
             case ')': return '('; case ']': return '['; case '}': return '{';
             default: return 0;
         }
     };
-
-    char match = pair_of(target);
-    struct Ch { std::size_t r, c; char ch; };
-    std::vector<Ch> flat;
-    for (std::size_t r = 0; r < buffer.GetLineCount(); ++r) {
-        const std::string& l = buffer.GetLineAt(r);
-        for (std::size_t c = 0; c < l.size(); ++c) {
-            flat.push_back({r, c, l[c]});
+    auto outside = [](const std::string& line) {
+        std::vector<bool> flags(line.size(), false);
+        bool in_quote = false;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            char ch = line[i];
+            if (ch == '\\') {
+                ++i;
+                continue;
+            }
+            if (ch == '"') {
+                in_quote = !in_quote;
+                continue;
+            }
+            if (!in_quote) {
+                flags[i] = true;
+            }
         }
-    }
+        return flags;
+    };
 
-    std::size_t start_idx = 0;
-    for (std::size_t i = 0; i < flat.size(); ++i) {
-        if (flat[i].r == cursor_.row_ && flat[i].c == start_col) {
-            start_idx = i;
+    const std::string& current_line = buffer.GetLineAt(cursor_.row_);
+    std::vector<bool> current_flags = outside(current_line);
+    std::size_t start_col = std::string::npos;
+    char target = 0;
+    for (std::size_t c = cursor_.column_; c < current_line.size(); ++c) {
+        if (!current_flags[c]) {
+            continue;
+        }
+        char ch = current_line[c];
+        if (ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == '{' || ch == '}') {
+            start_col = c;
+            target = ch;
             break;
         }
     }
+    if (start_col == std::string::npos) {
+        return false;
+    }
 
+    char match = pair_of(target);
     bool forward = is_open(target);
     int depth = 0;
-    for (std::size_t i = start_idx; ; ) {
-        if (forward) {
-            if (i >= flat.size()) {
-                break;
-            }
-
-            char ch = flat[i].ch;
-            if (ch == target) {
-                ++depth;
-            }
-            else if (ch == match) {
-                --depth;
-                if (depth == 0) {
-                    cursor_.row_ = flat[i].r; cursor_.column_ = flat[i].c;
-                    desired_column_ = BufferColumnToRenderColumn(buffer.GetLineAt(cursor_.row_), cursor_.column_);
-                    return;
+    if (forward) {
+        for (std::size_t r = cursor_.row_; r < buffer.GetLineCount(); ++r) {
+            const std::string& line = buffer.GetLineAt(r);
+            std::vector<bool> flags = outside(line);
+            std::size_t begin = (r == cursor_.row_) ? start_col : 0;
+            for (std::size_t c = begin; c < line.size(); ++c) {
+                if (!flags[c]) continue;
+                char ch = line[c];
+                if (ch == target) {
+                    ++depth;
                 }
-            }
-            ++i;
-        }
-        else {
-            if (i == 0) {
-                break;
-            }
-            --i;
-            char ch = flat[i].ch;
-            if (ch == target) ++depth;
-            else if (ch == match) {
-                --depth;
-                if (depth == 0) {
-                    cursor_.row_ = flat[i].r; cursor_.column_ = flat[i].c;
-                    desired_column_ = BufferColumnToRenderColumn(buffer.GetLineAt(cursor_.row_), cursor_.column_);
-                    return;
+                else if (ch == match) {
+                    --depth;
+                    if (depth == 0) {
+                        cursor_.row_ = r;
+                        cursor_.column_ = c;
+                        desired_column_ = BufferColumnToRenderColumn(line, c);
+                        return true;
+                    }
                 }
             }
         }
     }
+    else {
+        for (std::size_t r = cursor_.row_ + 1; r-- > 0;) {
+            const std::string& line = buffer.GetLineAt(r);
+            std::vector<bool> flags = outside(line);
+            std::size_t begin = (r == cursor_.row_) ? start_col + 1 : line.size();
+            for (std::size_t c = begin; c-- > 0;) {
+                if (!flags[c]) continue;
+                char ch = line[c];
+                if (ch == target) {
+                    ++depth;
+                }
+                else if (ch == match) {
+                    --depth;
+                    if (depth == 0) {
+                        cursor_.row_ = r;
+                        cursor_.column_ = c;
+                        desired_column_ = BufferColumnToRenderColumn(line, c);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
 }
 
-void Window::MovePercentLine(const Buffer& buffer, std::size_t count) {
+bool Window::MovePercentLine(const Buffer& buffer, std::size_t count) {
     if (count < 1 || count > 100) {
-        return;
+        return false;
     }
 
     std::size_t N = buffer.GetLineCount();
-    std::size_t target = (count * N + 99) / 100;
+    std::size_t target = count * (N / 100) + (count * (N % 100) + 99) / 100;
     if (target < 1) {
         target = 1;
     }
@@ -668,6 +638,7 @@ void Window::MovePercentLine(const Buffer& buffer, std::size_t count) {
         target = N;
     }
     MoveGotoLine(buffer, target);
+    return true;
 }
 
 
@@ -694,10 +665,27 @@ void Window::ScrollLines(const Buffer& buffer, long delta) {
         cursor_.row_ = target_row;
         cursor_.column_ = std::min(column, max_col);
     }
+    EnsureCursorVisible(buffer);
 }
 
 void Window::ScrollHalfScreen(const Buffer& buffer, long delta) {
-    ScrollLines(buffer, delta);
+    if (delta == 0) {
+        return;
+    }
+    long N = static_cast<long>(buffer.GetLineCount());
+    long top = static_cast<long>(viewport_.top_) + delta;
+    if (top < 0) top = 0;
+    if (top >= N) top = N - 1;
+    long row = static_cast<long>(cursor_.row_) + delta;
+    if (row < 0) row = 0;
+    if (row >= N) row = N - 1;
+    viewport_.top_ = static_cast<std::size_t>(top);
+    cursor_.row_ = static_cast<std::size_t>(row);
+    const std::string& line = buffer.GetLineAt(cursor_.row_);
+    std::size_t column = RenderColumnToBufferColumn(line, desired_column_);
+    std::size_t max_column = line.empty() ? 0 : line.size() - 1;
+    cursor_.column_ = std::min(column, max_column);
+    EnsureCursorVisible(buffer);
 }
 
 void Window::AlignTop(const Buffer&) {
@@ -720,7 +708,7 @@ void Window::AlignCenter(const Buffer&) {
             viewport_.top_ = cursor_.row_ - mid;
         }
         else {
-            
+            viewport_.top_ = 0;
         }
     }
 }

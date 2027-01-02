@@ -41,10 +41,10 @@ struct LineSnapshot {
 
 struct RepeatRecord {
     bool valid_{false};
-    ActionKind kind_{ActionKind::None};
-    std::optional<Motion> motion_{};
-    std::size_t count_{1};
-    char char_arg_{0};
+    EditorAction action_{};
+    bool has_insert_{false};
+    std::vector<KeyEvent> insert_keys_;
+    char register_{0};
 };
 
 
@@ -73,6 +73,9 @@ private:
     void EnterInsert(Position position);
     void LeaveInsert();
     void HandleInsert(KeyEvent key);
+    void StartInsertSession(const EditorAction& entry_action, Position restore_cursor, std::size_t target_row, std::size_t insert_count);
+    void FinishInsertSession();
+    void UpdateLineSnapshot(std::size_t row);
 
     //ProcessKey的下属函数之一,Editor在CommandMode下对于KeyEvent的处理逻辑
     void HandleCommandLine(KeyEvent key);
@@ -112,11 +115,15 @@ private:
     void DoStartRecord(char reg);
     void DoStopRecord();
     void DoExecuteMacro(char reg, std::size_t count);
+    void AdjustMarksOnLinesInserted(std::size_t row, std::size_t count);
+    void AdjustMarksOnLinesRemoved(std::size_t row, std::size_t count);
     RegisterContent* ActiveRegister();
+    const RegisterContent* ActiveRegister() const;
     void StartMacroRecordingIfNeeded(KeyEvent key);
     void FinishKeyProcess();
 
-    void SnapshotBeforeModification(Position restore_cursor);
+    void SnapshotBeforeModification(Position restore_cursor,
+                                    std::size_t target_row = static_cast<std::size_t>(-1));
     void CommitModification(Position restore_cursor);
     void DoUndo(std::size_t count);
     void DoRedo(std::size_t count);
@@ -125,12 +132,13 @@ private:
     void ApplyLines(const std::vector<std::string>& lines);
 
     void RecordRepeat(const EditorAction& action);
-    void DoRepeat(std::size_t count);
+    void DoRepeat(std::size_t count, bool explicit_count);
 
     // Visual
     void HandleVisualKey(KeyEvent key);
-    void EnterVisualMode(bool linewise, std::size_t count);
+    void EnterVisualMode(bool linewise, std::size_t count, bool explicit_count);
     void LeaveVisualMode();
+    void RememberVisualSelection();
     Range GetVisualRange();
     void VisualDelete();
     void VisualChange();
@@ -168,6 +176,11 @@ private:
 
     bool insert_session_modified_{false};
     bool insert_session_active_{false};
+    EditorAction insert_entry_action_{};
+    std::size_t insert_replay_count_{1};
+    bool insert_replay_in_progress_{false};
+    char insert_register_{0};
+    std::vector<KeyEvent> insert_session_keys_;
 
 
     RegisterContent unnamed_register_;
@@ -189,9 +202,16 @@ private:
     std::vector<std::string> pending_before_lines_;
     Position pending_before_cursor_{};
     bool pending_modification_{false};
+    bool pending_effective_{false};
     Position pending_restore_cursor_{};
+    std::size_t pending_target_row_{0};
+    std::string pending_target_content_;
+    std::size_t pending_target_col_{0};
+    bool pending_target_valid_{false};
     LineSnapshot line_snapshot_;
     bool applying_history_{false};
+    bool repeat_replay_{false};
+    bool last_modification_committed_{false};
 
 
     RepeatRecord repeat_record_;
@@ -200,6 +220,10 @@ private:
     Position visual_anchor_{};
     bool visual_linewise_{false};
     Mode visual_previous_mode_{Mode::Normal};
+    bool last_visual_valid_{false};
+    bool last_visual_linewise_{false};
+    std::size_t last_visual_size_{1};
+    bool visual_area_remembered_{false};
 
 
     DisplayOptions display_;

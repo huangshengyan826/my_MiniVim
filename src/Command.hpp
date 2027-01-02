@@ -15,15 +15,13 @@ Command.hpp
 
 namespace sjtu {
 
-//ActionKind是给NormalMode的用户命令的简单枚举类
 enum class ActionKind {
-    //这些是Basic部分需要的ActionKind,None是占位符,Move表示包括hjkl在内的移动,后面分别对应i,a,:
     None,
     Move,
     InsertBefore,
     InsertAfter,
     EnterCommandLine,
-    //在Advanced部分中你很可能需要添加别的ActionKind
+
     SetMark,
     GotoMark,
     StartSearch,
@@ -86,7 +84,7 @@ enum class ActionKind {
     ScrollHalfDown,
 };
 
-//EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
+
 struct EditorAction {
     ActionKind kind_{ActionKind::None};
     std::optional<Motion> motion_{};//当kind_ = Move时,motion_才有意义,在Basic中表示移动方向(Motion的定义你可以右键跳转查看)
@@ -104,7 +102,7 @@ struct EditorAction {
     std::size_t operator_count_{1};   // operator 前的 count
     std::size_t motion_count_{1};     // motion 前的 count（解析后）
 
-    // P8: 文本对象标识，用两个字符表示
+    // 文本对象标识，用两个字符表示
     char textobj_kind_{0}; // 'i' or 'a'
     char textobj_delim_{0}; // 'w','W','s','p','(',')','[',']','{','}','<','>','"','\'','`'
 };
@@ -115,9 +113,11 @@ class NormalModeParser {
 //在Advanced部分你很可能需要给已有接口添加多按键的逻辑/添加新的接口
 public:
 //把用户传入的新的key喂给parser,从parser生成当前的EditorAction,稍后转给Editor执行
-//这是核心接口,适合扩展和沿用
     EditorAction Feed(KeyEvent key);
     void ResetPending();
+    // 是否有正在等待后续按键的命令
+    bool HasPending() const;
+    void SetVisualMode(bool visual) { visual_mode_ = visual; }
 
 private:
 //两个辅助函数,从motion/actionkind直接生成对应editoraction,只对某些简单的情形生效.比如h,我们可以根据motion直接得到editoraction为{ActionKind::Move, Motion::h};
@@ -130,38 +130,35 @@ private:
 
     // pending 状态
     bool pending_g_{false}; // 已输入 g，等待 g / e / E
+    std::size_t g_count_{1};
+    bool g_explicit_{false};
+
     bool pending_mark_set_{false};  // 已输入 m，等待 {a-z}
-    bool pending_mark_goto_{false}; // 已输入 '，等待 {a-z}
-    bool pending_percent_{false};   // 已输入数字 + %（由 count 触发）
+    bool pending_mark_goto_{false}; // 已输入 ' 或 `，等待 {a-z}
 
     bool pending_replace_{false}; // r 等待一个字符
     std::size_t pending_replace_count_{1};
+    bool pending_replace_explicit_{false};
 
-    bool pending_delete_{false};
-    std::size_t pending_delete_count_{1};
+    // 正在等待 motion / textobject / 第二个 operator 的 operator
+    ActionKind pending_operator_{ActionKind::None};
+    std::size_t operator_count_{1};
+    bool operator_explicit_{false};
 
-    bool pending_change_{false};
-    std::size_t pending_change_count_{1};
-
-    bool pending_yank_{false};
-    std::size_t pending_yank_count_{1};
-
-    bool pending_indent_{false};
-    bool pending_outdent_{false};
-    std::size_t pending_indent_count_{1};
-    std::size_t pending_outdent_count_{1};
+    // operator 后的 i/a，等待文字对象种类
+    bool pending_textobj_{false};
+    char pending_textobj_kind_{0};
+    std::size_t pending_textobj_count_{1};
+    bool pending_textobj_explicit_{false};
 
     bool pending_register_{false};
     bool pending_record_{false};
     bool pending_macro_{false};
     std::size_t pending_macro_count_{1};
-
-    bool pending_visual_operator_{false};
-    ActionKind pending_visual_kind_{ActionKind::None};
-    bool pending_textobj_{false};
-    char pending_textobj_kind_{0};
-
+    bool pending_macro_explicit_{false};
     bool pending_z_{false};
+
+    bool visual_mode_{false};
 };
 
 } // namespace sjtu

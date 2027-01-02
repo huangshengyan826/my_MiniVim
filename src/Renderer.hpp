@@ -21,6 +21,10 @@ struct RenderState {
     std::string command_;
     std::string message_;
 
+    bool search_input_{false};
+    bool search_forward_{true};
+    std::string search_pattern_;
+
     bool visual_active_{false};
     Position visual_anchor_{};
     Position visual_cursor_{};
@@ -34,12 +38,12 @@ public:
     //生成完整画面,不直接向终端写入,也不修改Buffer和Window
     std::string Render(const Buffer& buffer, const Window& window, const RenderState& state) const;
 
+    static std::size_t ComputeNumberWidth(const Buffer& buffer, const Viewport& viewport, const DisplayOptions& opts, std::size_t cursor_row);
+    static std::string FormatLineNumber(std::size_t row, std::size_t cursor_row, const DisplayOptions& opts, std::size_t width);
+
 private:
     //将一行内容展开为可显示的字符,主要处理Tab的宽度
     static std::string ExpandForDisplay(std::string_view line); 
-
-    static std::size_t ComputeNumberWidth(const Buffer& buffer, const Viewport& viewport, const DisplayOptions& opts, std::size_t cursor_row);
-    static std::string FormatLineNumber(std::size_t row, std::size_t cursor_row, const DisplayOptions& opts, std::size_t width);
 };
 
 } // namespace sjtu

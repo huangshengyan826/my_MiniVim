@@ -13,6 +13,12 @@ Buffer::Buffer(const std::filesystem::path& path){
         return;
     }
 
+    // 文件不存在时按 Vim 的方式新建空缓冲区并记住文件名
+    if (!std::filesystem::exists(path_)) {
+        lines_.push_back("");
+        return;
+    }
+
     std::ifstream file(path);
     if(!file){
         throw std::runtime_error("Failed to open: " + path.string());
@@ -79,7 +85,7 @@ void Buffer::InsertCharacter(std::size_t row, std::size_t column, char value) {
 
 void Buffer::EraseCharacter(std::size_t row, std::size_t column) {
    //在第row行第col列删除一个value
-    if (row<lines_.size() && column<=lines_[row].length()){
+   if (row<lines_.size() && column<lines_[row].length()){
         lines_[row].erase(lines_[row].begin() + static_cast<ptrdiff_t>(column));
         is_modified_ = true;
     }
@@ -89,7 +95,7 @@ void Buffer::EraseCharacter(std::size_t row, std::size_t column) {
 }
 
 void Buffer::SplitLine(std::size_t row, std::size_t column) {
-    //在第row行第col列分割,即在此处敲了回车键
+    //在第row行第col列分割
     if (row<lines_.size() && column<=lines_[row].length()){
         std::string& line = lines_[row];
         std::string tail = line.substr(column);
@@ -120,20 +126,22 @@ void Buffer::JoinLine(std::size_t row) {
 void Buffer::Save() {
    //把文件内容保存, 直接调用WriteTo方法
    if (path_.empty()){
-    return;
+    throw std::runtime_error("No file name.");
    }
    WriteTo(path_);
 
    is_modified_ = false;
 }
 
-void Buffer::SaveAs(const std::filesystem::path& path) {
+void Buffer::SaveAs(const std::filesystem::path& path, bool update_name) {
     if(path.empty()) {
         throw std::runtime_error("No file name.");
     }
-    path_ = path;
-    WriteTo(path_);
-    
+    WriteTo(path);
+    if (update_name) {
+        path_ = path;
+    }
+
     is_modified_ = false;
 }
 
@@ -145,44 +153,59 @@ void Buffer::WriteTo(const std::filesystem::path& path) const {
    if(!file) {
         throw std::runtime_error("Failed to open: " + path.string());
     }
-    if(lines_.size() == 1 && lines_[0].empty()) {
-        return;
+    if (!(lines_.size() == 1 && lines_[0].empty())) {
+        for(const auto &line : lines_) {
+            file << line << '\n';
+        }
     }
-    for(const auto &line : lines_) {
-        file << line << '\n';
+    file.flush();
+    if (!file) {
+        throw std::runtime_error("Failed to write: " + path.string());
     }
 }
 
 void Buffer::EnsureNonEmpty() {
-    if (lines_.empty()) lines_.push_back("");
+    if (lines_.empty()) {
+        lines_.push_back("");
+    }
 }
 
 void Buffer::SetLine(std::size_t row, std::string content, bool mark_modified) {
-    if (row >= lines_.size()) return;
+    if (row >= lines_.size()) {return;}
     lines_[row] = std::move(content);
-    if (mark_modified) is_modified_ = true;
+    if (mark_modified) {
+        is_modified_ = true;
+    }
 }
 
 void Buffer::InsertLine(std::size_t row, std::string content, bool mark_modified) {
-    if (row > lines_.size()) row = lines_.size();
+    if (row > lines_.size()) {
+        row = lines_.size();
+    }
     lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(row), std::move(content));
-    if (mark_modified) is_modified_ = true;
+    if (mark_modified) {
+        is_modified_ = true;
+    }
 }
 
 void Buffer::EraseLine(std::size_t row, bool mark_modified) {
-    if (row >= lines_.size()) return;
+    if (row >= lines_.size()) {return;}
     lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(row));
     EnsureNonEmpty();
-    if (mark_modified) is_modified_ = true;
+    if (mark_modified) {
+        is_modified_ = true;
+    }
 }
 
 std::vector<std::string> Buffer::GetLines(std::size_t row_begin, std::size_t row_end) const {
-    if (row_begin > lines_.size()) row_begin = lines_.size();
-    if (row_end > lines_.size()) row_end = lines_.size();
-    if (row_begin >= row_end) return {};
-    return std::vector<std::string>(
-        lines_.begin() + static_cast<std::ptrdiff_t>(row_begin),
-        lines_.begin() + static_cast<std::ptrdiff_t>(row_end));
+    if (row_begin > lines_.size()) {
+        row_begin = lines_.size();
+    }
+    if (row_end > lines_.size()) {
+        row_end = lines_.size();
+    }
+    if (row_begin >= row_end) {return {};}
+    return std::vector<std::string>(lines_.begin() + static_cast<std::ptrdiff_t>(row_begin), lines_.begin() + static_cast<std::ptrdiff_t>(row_end));
 }
 
 void Buffer::EraseRange(Position start, Position end) {
@@ -208,8 +231,7 @@ void Buffer::EraseRange(Position start, Position end) {
         }
 
         lines_[start.row_] = std::move(merged);
-        lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(start.row_ + 1),
-                     lines_.begin() + static_cast<std::ptrdiff_t>(end.row_ + 1));
+        lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(start.row_ + 1), lines_.begin() + static_cast<std::ptrdiff_t>(end.row_ + 1));
         EnsureNonEmpty();
     }
     
